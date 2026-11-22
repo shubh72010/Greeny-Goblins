@@ -83,6 +83,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.foundation.text.InlineTextContent
@@ -968,7 +970,7 @@ fun PlayerPlaybackControls(
                         colors =
                             IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = if (usePlayerGlass) Color.Transparent else textButtonColor,
-                                contentColor = iconButtonColor,
+                                contentColor = Color.White,
                             ),
                         modifier =
                             Modifier
@@ -998,7 +1000,7 @@ fun PlayerPlaybackControls(
                         colors =
                             IconButtonDefaults.filledIconButtonColors(
                                 containerColor = if (usePlayerGlass) Color.Transparent else textButtonColor,
-                                contentColor = iconButtonColor,
+                                contentColor = Color.White,
                             ),
                         modifier =
                             Modifier
@@ -1009,7 +1011,7 @@ fun PlayerPlaybackControls(
                         if (isLoading) {
                             CircularWavyProgressIndicator(
                                 modifier = Modifier.size(42.dp),
-                                color = iconButtonColor,
+                                color = Color.White,
                             )
                         } else {
                             Icon(
@@ -1038,7 +1040,7 @@ fun PlayerPlaybackControls(
                         colors =
                             IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = if (usePlayerGlass) Color.Transparent else textButtonColor,
-                                contentColor = iconButtonColor,
+                                contentColor = Color.White,
                             ),
                         modifier =
                             Modifier
@@ -1108,7 +1110,7 @@ fun PlayerPlaybackControls(
                         Icon(
                             painter = painterResource(R.drawable.skip_previous),
                             contentDescription = null,
-                            tint = textBackgroundColor.copy(alpha = if (canSkipPrevious) 0.9f else 0.4f),
+                            tint = Color.White.copy(alpha = if (canSkipPrevious) 0.9f else 0.4f),
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -1134,7 +1136,7 @@ fun PlayerPlaybackControls(
                         if (isLoading) {
                             CircularWavyProgressIndicator(
                                 modifier = Modifier.size(32.dp),
-                                color = icBackgroundColor,
+                                color = Color.White,
                             )
                         } else {
                             Icon(
@@ -1147,7 +1149,7 @@ fun PlayerPlaybackControls(
                                         },
                                     ),
                                 contentDescription = null,
-                                tint = icBackgroundColor,
+                                tint = Color.White,
                                 modifier = Modifier.size(34.dp),
                             )
                         }
@@ -1169,7 +1171,7 @@ fun PlayerPlaybackControls(
                         Icon(
                             painter = painterResource(R.drawable.skip_next),
                             contentDescription = null,
-                            tint = textBackgroundColor.copy(alpha = if (canSkipNext) 0.9f else 0.4f),
+                            tint = Color.White.copy(alpha = if (canSkipNext) 0.9f else 0.4f),
                             modifier = Modifier.size(26.dp),
                         )
                     }
@@ -1492,20 +1494,49 @@ fun PlayerPlaybackControls(
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
-                    ResizableIconButton(
-                        icon = R.drawable.skip_previous,
-                        enabled = canSkipPrevious,
-                        color = textBackgroundColor,
-                        modifier =
-                            Modifier
-                                .size(32.dp)
-                                .playerLiquidGlass(RoundedCornerShape(16.dp), usePlayerGlass)
-                                .align(Alignment.Center),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playerConnection.seekToPrevious()
-                        },
-                    )
+                    if (playerDesignStyle == PlayerDesignStyle.V1) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                playerConnection.seekToPrevious()
+                            },
+                            enabled = canSkipPrevious,
+                            shape = CircleShape,
+                            color = if (usePlayerGlass) Color.Transparent else textBackgroundColor.copy(alpha = 0.15f),
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .playerLiquidGlass(CircleShape, usePlayerGlass)
+                                    .align(Alignment.Center),
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.skip_previous),
+                                    contentDescription = null,
+                                    tint = textBackgroundColor.copy(alpha = if (canSkipPrevious) 1f else 0.4f),
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        ResizableIconButton(
+                            icon = R.drawable.skip_previous,
+                            enabled = canSkipPrevious,
+                            color = if (playerDesignStyle == PlayerDesignStyle.V10) Color.White else textBackgroundColor,
+                            modifier =
+                                Modifier
+                                    .size(32.dp)
+                                    .playerLiquidGlass(RoundedCornerShape(16.dp), usePlayerGlass)
+                                    .align(Alignment.Center),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                playerConnection.seekToPrevious()
+                            },
+                        )
+                    }
                 }
 
                 Spacer(Modifier.width(8.dp))
@@ -1531,7 +1562,7 @@ fun PlayerPlaybackControls(
                                 }
                             },
                 ) {
-                    val playIconColor = if (usePlayerGlass) Color(0xFF141414) else iconButtonColor
+                    val playIconColor = if (usePlayerGlass) Color(0xFF141414) else if (playerDesignStyle == PlayerDesignStyle.V10) Color.White else iconButtonColor
                     if (isLoading) {
                         CircularWavyProgressIndicator(
                             modifier =
@@ -1567,20 +1598,49 @@ fun PlayerPlaybackControls(
                 Spacer(Modifier.width(8.dp))
 
                 Box(modifier = Modifier.weight(1f)) {
-                    ResizableIconButton(
-                        icon = R.drawable.skip_next,
-                        enabled = canSkipNext,
-                        color = textBackgroundColor,
-                        modifier =
-                            Modifier
-                                .size(32.dp)
-                                .playerLiquidGlass(RoundedCornerShape(16.dp), usePlayerGlass)
-                                .align(Alignment.Center),
-                        onClick = {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            playerConnection.seekToNext()
-                        },
-                    )
+                    if (playerDesignStyle == PlayerDesignStyle.V1) {
+                        Surface(
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                playerConnection.seekToNext()
+                            },
+                            enabled = canSkipNext,
+                            shape = CircleShape,
+                            color = if (usePlayerGlass) Color.Transparent else textBackgroundColor.copy(alpha = 0.15f),
+                            modifier =
+                                Modifier
+                                    .size(48.dp)
+                                    .playerLiquidGlass(CircleShape, usePlayerGlass)
+                                    .align(Alignment.Center),
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.skip_next),
+                                    contentDescription = null,
+                                    tint = textBackgroundColor.copy(alpha = if (canSkipNext) 1f else 0.4f),
+                                    modifier = Modifier.size(32.dp),
+                                )
+                            }
+                        }
+                    } else {
+                        ResizableIconButton(
+                            icon = R.drawable.skip_next,
+                            enabled = canSkipNext,
+                            color = if (playerDesignStyle == PlayerDesignStyle.V10) Color.White else textBackgroundColor,
+                            modifier =
+                                Modifier
+                                    .size(32.dp)
+                                    .playerLiquidGlass(RoundedCornerShape(16.dp), usePlayerGlass)
+                                    .align(Alignment.Center),
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                playerConnection.seekToNext()
+                            },
+                        )
+                    }
                 }
 
                 Box(modifier = Modifier.weight(1f)) {
@@ -1647,7 +1707,7 @@ fun PlayerPlaybackControls(
                                     painter = painterResource(R.drawable.skip_previous),
                                     contentDescription = null,
                                     tint =
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(
+                                        Color.White.copy(
                                             alpha = if (canSkipPrevious) 1f else 0.4f,
                                         ),
                                     modifier = Modifier.size(28.dp),
@@ -1736,7 +1796,7 @@ fun PlayerPlaybackControls(
                                     painter = painterResource(R.drawable.skip_next),
                                     contentDescription = null,
                                     tint =
-                                        MaterialTheme.colorScheme.onSecondaryContainer.copy(
+                                        Color.White.copy(
                                             alpha = if (canSkipNext) 1f else 0.4f,
                                         ),
                                     modifier = Modifier.size(28.dp),
@@ -1746,96 +1806,98 @@ fun PlayerPlaybackControls(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                if (LocalConfiguration.current.orientation != Configuration.ORIENTATION_LANDSCAPE) {
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                Row(
-                    horizontalArrangement = Arrangement.Center,
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Surface(
-                        onClick = {
-                            if (enableHapticFeedback) {
-                                view.performHapticFeedback(
-                                    android.view.HapticFeedbackConstants.CONTEXT_CLICK,
-                                    android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING,
-                                )
-                            }
-                            playerConnection.player.shuffleModeEnabled = !shuffleModeEnabled
-                        },
-                        shape = RoundedCornerShape(50),
-                        color =
-                            if (usePlayerGlass) {
-                                Color.Transparent
-                            } else if (shuffleModeEnabled) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                textBackgroundColor.copy(alpha = 0.08f)
-                            },
-                        modifier = Modifier.size(40.dp).playerLiquidGlass(RoundedCornerShape(50), usePlayerGlass),
+                    Row(
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.shuffle),
-                                contentDescription = null,
-                                tint =
-                                    if (shuffleModeEnabled) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        textBackgroundColor.copy(alpha = 0.5f)
-                                    },
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.width(16.dp))
-
-                    Surface(
-                        onClick = {
-                            if (enableHapticFeedback) {
-                                view.performHapticFeedback(
-                                    android.view.HapticFeedbackConstants.CONTEXT_CLICK,
-                                    android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING,
-                                )
-                            }
-                            playerConnection.player.toggleRepeatMode()
-                        },
-                        shape = RoundedCornerShape(50),
-                        color =
-                            if (usePlayerGlass) {
-                                Color.Transparent
-                            } else if (repeatMode != Player.REPEAT_MODE_OFF) {
-                                MaterialTheme.colorScheme.tertiaryContainer
-                            } else {
-                                textBackgroundColor.copy(alpha = 0.08f)
+                        Surface(
+                            onClick = {
+                                if (enableHapticFeedback) {
+                                    view.performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.CONTEXT_CLICK,
+                                        android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING,
+                                    )
+                                }
+                                playerConnection.player.shuffleModeEnabled = !shuffleModeEnabled
                             },
-                        modifier = Modifier.size(40.dp).playerLiquidGlass(RoundedCornerShape(50), usePlayerGlass),
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center,
+                            shape = RoundedCornerShape(50),
+                            color =
+                                if (usePlayerGlass) {
+                                    Color.Transparent
+                                } else if (shuffleModeEnabled) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    textBackgroundColor.copy(alpha = 0.08f)
+                                },
+                            modifier = Modifier.size(40.dp).playerLiquidGlass(RoundedCornerShape(50), usePlayerGlass),
                         ) {
-                            Icon(
-                                painter =
-                                    painterResource(
-                                        when (repeatMode) {
-                                            Player.REPEAT_MODE_ONE -> R.drawable.repeat_one
-                                            else -> R.drawable.repeat
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.shuffle),
+                                    contentDescription = null,
+                                    tint =
+                                        if (shuffleModeEnabled) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            textBackgroundColor.copy(alpha = 0.5f)
                                         },
-                                    ),
-                                contentDescription = null,
-                                tint =
-                                    if (repeatMode != Player.REPEAT_MODE_OFF) {
-                                        MaterialTheme.colorScheme.onTertiaryContainer
-                                    } else {
-                                        textBackgroundColor.copy(alpha = 0.5f)
-                                    },
-                                modifier = Modifier.size(20.dp),
-                            )
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.width(16.dp))
+
+                        Surface(
+                            onClick = {
+                                if (enableHapticFeedback) {
+                                    view.performHapticFeedback(
+                                        android.view.HapticFeedbackConstants.CONTEXT_CLICK,
+                                        android.view.HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING,
+                                    )
+                                }
+                                playerConnection.player.toggleRepeatMode()
+                            },
+                            shape = RoundedCornerShape(50),
+                            color =
+                                if (usePlayerGlass) {
+                                    Color.Transparent
+                                } else if (repeatMode != Player.REPEAT_MODE_OFF) {
+                                    MaterialTheme.colorScheme.tertiaryContainer
+                                } else {
+                                    textBackgroundColor.copy(alpha = 0.08f)
+                                },
+                            modifier = Modifier.size(40.dp).playerLiquidGlass(RoundedCornerShape(50), usePlayerGlass),
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    painter =
+                                        painterResource(
+                                            when (repeatMode) {
+                                                Player.REPEAT_MODE_ONE -> R.drawable.repeat_one
+                                                else -> R.drawable.repeat
+                                            },
+                                        ),
+                                    contentDescription = null,
+                                    tint =
+                                        if (repeatMode != Player.REPEAT_MODE_OFF) {
+                                            MaterialTheme.colorScheme.onTertiaryContainer
+                                        } else {
+                                            textBackgroundColor.copy(alpha = 0.5f)
+                                        },
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -1925,7 +1987,7 @@ fun PlayerControlsContent(
         )
     }
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.dp else 12.dp))
 
     PlayerSlider(
         sliderStyle = sliderStyle,
@@ -1987,7 +2049,7 @@ fun PlayerControlsContent(
             },
     )
 
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.dp else 12.dp))
 
     PlayerPlaybackControls(
         playerDesignStyle = playerDesignStyle,
@@ -4049,8 +4111,8 @@ fun V10FigmaControls(
                 modifier = Modifier.size(62.dp).playerLiquidGlass(RoundedCornerShape(playCorner), usePlayerGlass),
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    if (isLoading) CircularWavyProgressIndicator(Modifier.size(30.dp), color = scheme.onPrimary)
-                    else Icon(painterResource(when { playbackState == STATE_ENDED -> R.drawable.replay; isPlaying -> R.drawable.pause; else -> R.drawable.play }), null, tint = scheme.onPrimary, modifier = Modifier.size(32.dp))
+                    if (isLoading) CircularWavyProgressIndicator(Modifier.size(30.dp), color = Color.White)
+                    else Icon(painterResource(when { playbackState == STATE_ENDED -> R.drawable.replay; isPlaying -> R.drawable.pause; else -> R.drawable.play }), null, tint = Color.White, modifier = Modifier.size(32.dp))
                 }
             }
             Surface(

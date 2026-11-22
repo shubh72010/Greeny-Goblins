@@ -1526,7 +1526,7 @@ fun BottomSheetPlayer(
                         },
                     )
                 } else if (playerDesignStyle == PlayerDesignStyle.V10) {
-                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(bottom = queueSheetState.collapsedBound + 16.dp).nestedScroll(state.preUpPostDownNestedScrollConnection)) {
+                    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top)).padding(bottom = 0.dp).nestedScroll(state.preUpPostDownNestedScrollConnection)) {
                         enrichedMetadata?.thumbnailUrl?.takeIf { playerBackground != PlayerBackgroundStyle.JUSPLAYER_CANVAS && !isMetadataArtworkBlocked }?.let { thumb ->
                             // ponytail: 20dp ceiling + disableBlur/low-RAM gate, pre-sized like V8
                             val v10BackdropModel = remember(thumb) { thumb.resize(V8BackdropArtworkSizePx, V8BackdropArtworkSizePx) }
@@ -1537,7 +1537,7 @@ fun BottomSheetPlayer(
                         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.10f), 1f to Color.Black.copy(alpha = 0.78f))))
                         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.06f)))
                         Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                            Box(Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.BottomCenter) {
                                 HeroCarouselPlayerContent(playerConnection = playerConnection, queueWindows = queueWindows, currentWindowIndex = currentWindowIndex, showOverlay = false, modifier = Modifier.fillMaxSize())
                             }
                             Column(Modifier.weight(1f).padding(horizontal = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1573,10 +1573,10 @@ fun BottomSheetPlayer(
                         modifier =
                             Modifier
                                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                                .padding(bottom = queueSheetState.collapsedBound + 48.dp),
+                                .padding(bottom = 0.dp),
                     ) {
                         Box(
-                            contentAlignment = Alignment.Center,
+                            contentAlignment = Alignment.BottomCenter,
                             modifier = Modifier.weight(1f),
                         ) {
                             val screenWidth = LocalConfiguration.current.screenWidthDp
@@ -1953,8 +1953,7 @@ fun BottomSheetPlayer(
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.weight(1f),
-                        ) {
+                            modifier = Modifier.weight(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.4f else 1f),                        ) {
                             Thumbnail(
                                 sliderPositionProvider = { sliderPosition },
                                 modifier = Modifier.nestedScroll(state.preUpPostDownNestedScrollConnection),
@@ -1966,9 +1965,7 @@ fun BottomSheetPlayer(
                             controlsContent(it)
                         }
 
-                        Spacer(Modifier.height(30.dp))
-                    }
-                }
+                        Spacer(Modifier.height(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.dp else 30.dp))                    }                }
             }
         }
 

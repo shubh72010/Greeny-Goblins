@@ -80,6 +80,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -415,6 +417,9 @@ fun Queue(
         backgroundColor = Color.Unspecified,
         modifier = modifier,
         collapsedContent = {
+            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            val landscapeStartPadding = if (isLandscape) (LocalConfiguration.current.screenWidthDp / 2).dp else 0.dp
+            Box(modifier = Modifier.padding(start = landscapeStartPadding)) {
             when (playerDesignStyle) {
                 PlayerDesignStyle.V2 -> {
                     QueueCollapsedContentV2(
@@ -688,6 +693,7 @@ fun Queue(
                         device = audioDevice,
                     )
                 }
+            }
             }
 
             if (showSleepTimerDialog) {
