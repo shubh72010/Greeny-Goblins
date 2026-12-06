@@ -1113,6 +1113,8 @@
     <string name="music_intelligence_description">Tracks analyzed on this device appear here</string>
     <string name="no_analyses_yet">Nothing analyzed yet</string>
     <string name="no_analyses_hint">Play a song past 80% and its audio fingerprint lands here</string>
+    <string name="clear_music_intelligence_data">Clear Music Intelligence data</string>
+    <string name="clear_music_intelligence_confirm">Delete every stored analysis? Tracks will be analyzed again as they play.</string>
     <string name="unhide">Unhide</string>
     <string name="cover_art">Cover Art</string>
     <string name="seek_bar">Seek Bar</string>

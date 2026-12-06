@@ -1222,13 +1222,7 @@ class MusicService :
                     addListener(this@MusicService)
                     sleepTimer = SleepTimer(scope, this)
                     addListener(sleepTimer)
-                    trackAnalysisOrchestrator =
-                        moe.rukamori.archivetune.audio.analysis.TrackAnalysisOrchestrator(
-                            scope,
-                            this,
-                            database,
-                            isLocalPlayback = { localPlayer.isPlaying },
-                        ).also { it.attach() }
+                    trackAnalysisOrchestrator = createAnalysisOrchestrator(this)
                 }
         playerInitialized.value = true
         widgetUpdater =
@@ -8998,8 +8992,36 @@ class MusicService :
         }
     }
 
+    private fun createAnalysisOrchestrator(target: Player) =
+        moe.rukamori.archivetune.audio.analysis.TrackAnalysisOrchestrator(
+            scope,
+            target,
+            database,
+            isLocalPlayback = { localPlayer.isPlaying },
+        ).also { it.attach() }
+
+    /**
+     * Track analysis is fed by the PCM tee, which audio offload bypasses — the
+     * orchestrator would sit on empty buffers and every track would silently get
+     * no features. Suspend (release) it while offload is active and rebuild it
+     * when offload turns off, rather than pretending the analysis still runs.
+     */
+    private fun setAnalysisSuspended(suspended: Boolean) {
+        val current = trackAnalysisOrchestrator
+        if (suspended) {
+            if (current != null) {
+                runCatching { current.release() }
+                trackAnalysisOrchestrator = null
+                Timber.d("Audio offload active: track analysis suspended")
+            }
+        } else if (current == null) {
+            trackAnalysisOrchestrator = createAnalysisOrchestrator(player)
+        }
+    }
+
     private fun updateAudioOffload(enabled: Boolean) {
         val effectiveEnabled = enabled && !crossfadeEnabled
+        setAnalysisSuspended(effectiveEnabled)
         runCatching {
             val builder = localPlayer.trackSelectionParameters.buildUpon()
             val audioOffloadPrefsClass = Class.forName("androidx.media3.common.AudioOffloadPreferences")
@@ -9092,6 +9114,12 @@ class MusicService :
                     .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessorChain(
                         DefaultAudioSink.DefaultAudioProcessorChain(
+                            // Tee first: downstream processors rewrite the signal —
+                            // SonicAudioProcessor time-stretches at playback speed != 1x
+                            // (which moved analysed BPM by the same factor) and
+                            // SilenceSkippingAudioProcessor splices out pauses. Analysis
+                            // must see what the track actually contains.
+                            bngvTee,
                             SilenceSkippingAudioProcessor(
                                 1_500_000L,
                                 0.35f,
@@ -9100,7 +9128,6 @@ class MusicService :
                                 150.toShort(),
                             ),
                             SonicAudioProcessor(),
-                            bngvTee,
                         ),
                     ).build()
             }

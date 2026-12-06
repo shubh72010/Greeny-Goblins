@@ -33,12 +33,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +63,7 @@ import moe.rukamori.archivetune.db.entities.AnalysisWithSong
 import moe.rukamori.archivetune.ui.component.IconButton
 import moe.rukamori.archivetune.ui.utils.backToMain
 import java.util.Date
+import kotlinx.coroutines.launch
 
 private val KEY_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B")
 
@@ -68,13 +72,46 @@ private val KEY_NAMES = arrayOf("C", "C#", "D", "D#", "E", "F", "F#", "G", "G#",
 fun MusicIntelligenceScreen(navController: NavController) {
     val database = LocalDatabase.current
     val analyses by database.allMusicAnalyses().collectAsStateWithLifecycle(initialValue = emptyList())
+    val scope = rememberCoroutineScope()
+    var showClearDialog by remember { mutableStateOf(false) }
+
+    if (showClearDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearDialog = false },
+            title = { Text(stringResource(R.string.clear_music_intelligence_data)) },
+            text = { Text(stringResource(R.string.clear_music_intelligence_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearDialog = false
+                        scope.launch {
+                            database.clearAllMusicAnalysis()
+                        }
+                    },
+                ) { Text(stringResource(R.string.clear)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearDialog = false }) { Text(stringResource(R.string.cancel_button)) }
+            },
+        )
+    }
 
     Scaffold { innerPadding ->
         Column(modifier = Modifier.fillMaxSize()) {
             SettingsEditorialHeader(
                 title = stringResource(R.string.music_intelligence),
                 onBack = { navController.navigateUp() },
-            )
+            ) {
+                if (analyses.isNotEmpty()) {
+                    IconButton(onClick = { showClearDialog = true }, onLongClick = {}) {
+                        Icon(
+                            painter = painterResource(R.drawable.clear_all),
+                            contentDescription = stringResource(R.string.clear_music_intelligence_data),
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
         if (analyses.isEmpty()) {
             Column(
                 modifier =

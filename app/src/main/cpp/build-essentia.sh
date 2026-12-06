@@ -30,11 +30,13 @@ NDK="${ANDROID_NDK_HOME:-$HOME/Android/Sdk/ndk/28.2.13676358}"
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
 [ -x "$BIN/$TRIPLE-clang++" ] || { echo "missing NDK toolchain: $BIN/$TRIPLE-clang++" >&2; exit 1; }
 
-# Full algorithm closure for BeatTrackerDegara + KeyExtractor. --include-algos
-# is a FLAT list: it does not pull transitive dependencies, and several hide in
-# headers (FrameCutter creates NoiseAdder from framecutter.h). Omitting any of
-# these reproduces "Identifier 'X' not found in registry" at runtime.
-ALGOS="BeatTrackerDegara,KeyExtractor,FrameCutter,Windowing,FFT,IFFT,CartesianToPolar,OnsetDetection,TempoTapDegara,Spectrum,SpectralPeaks,PeakDetection,SpectralWhitening,HPCP,Key,Magnitude,NoiseAdder,AutoCorrelation,MovingAverage,IIR,Flux,HFC,MelBands,TriangularBands"
+# Transitive closure of RhythmExtractor2013 (multifeature) + KeyExtractor +
+# TuningFrequency. --include-algos is a FLAT list: it does not pull
+# dependencies, and several hide in headers (OnsetDetectionGlobal creates
+# ERBBands/IIR from onsetdetectionglobal.h). Omitting any of these reproduces
+# "Identifier 'X' not found in registry" at runtime. Regenerate when the entry
+# points change: walk src/algorithms/*/ for create("NAME") from the roots.
+ALGOS="RhythmExtractor2013,BeatTrackerMultiFeature,BeatTrackerDegara,TempoTapMaxAgreement,OnsetDetectionGlobal,ERBBands,KeyExtractor,TuningFrequency,FrameCutter,Windowing,FFT,IFFT,CartesianToPolar,OnsetDetection,TempoTapDegara,Spectrum,SpectralPeaks,PeakDetection,SpectralWhitening,HPCP,Key,Magnitude,NoiseAdder,AutoCorrelation,MovingAverage,IIR,Flux,HFC,MelBands,TriangularBands,Scale"
 
 if [ ! -d "$WORK/.git" ]; then
   git clone --depth 1 --branch "$ESSENTIA_TAG" https://github.com/MTG/essentia.git "$WORK"
@@ -59,9 +61,15 @@ python3.10 ./waf -j"$(nproc)"
 
 OUT="$HERE/../jniLibs/$ABI"
 mkdir -p "$OUT"
+# 16 KB page alignment is a 64-bit requirement (arm64-v8a, x86_64); 32-bit ABIs
+# stay on 4 KB pages, so the flag is only passed where the platform expects it.
+PAGE_FLAG=""
+case "$ABI" in
+  arm64-v8a|x86_64) PAGE_FLAG="-Wl,-z,max-page-size=16384" ;;
+esac
 "$BIN/$TRIPLE-clang++" -O2 -fPIC -std=c++11 -I"$WORK/src" \
   "$HERE/essentia_jni.cpp" "$WORK/build/src/libessentia.a" \
-  -llog -latomic -lm -static-libstdc++ -Wl,-z,max-page-size=16384 -shared \
+  -llog -latomic -lm -static-libstdc++ $PAGE_FLAG -shared \
   -o "$OUT/libessentia_jni.so"
 
 echo "built $OUT/libessentia_jni.so"

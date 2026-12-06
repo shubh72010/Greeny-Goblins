@@ -787,6 +787,19 @@ interface DatabaseDao {
     @Query("DELETE FROM music_analysis_sample WHERE videoId = :videoId")
     suspend fun clearMusicAnalysisSamples(videoId: String)
 
+    @Query("DELETE FROM music_analysis_sample")
+    suspend fun clearAllMusicAnalysisSamples()
+
+    @Query("DELETE FROM music_analysis")
+    suspend fun clearAllMusicAnalyses()
+
+    /** All-or-nothing wipe: a checkpoint insert must not survive between the two deletes. */
+    @Transaction
+    suspend fun clearAllMusicAnalysis() {
+        clearAllMusicAnalysisSamples()
+        clearAllMusicAnalyses()
+    }
+
     @Transaction
     @Query("SELECT * FROM lyrics WHERE id = :id")
     fun lyrics(id: String?): Flow<LyricsEntity?>

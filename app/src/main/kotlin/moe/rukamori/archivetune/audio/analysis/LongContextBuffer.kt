@@ -11,10 +11,16 @@ package moe.rukamori.archivetune.audio.analysis
  * Bounded accumulation of 16 kHz mono context for the single long-context
  * tempo/key pass at the 80% checkpoint.
  *
- * Resource guard, not a requirement: holds at most [maxSeconds] (120s default),
- * then drops everything beyond the cap. Short tracks simply accumulate less —
- * `min(songDuration, cap)`. Transient: cleared per track and after finalization.
+ * Resource guard, not a requirement: holds the most recent [maxSeconds] (120s
+ * default) and slides off the oldest half when it fills, so a long track is
+ * judged on what was just played rather than on its first two minutes.
+ * Short tracks simply accumulate less. Transient: cleared per track, on seek,
+ * and after finalization.
  * Max footprint at defaults: 120s × 16kHz × 2B ≈ 3.8 MB.
+ *
+ * Threading: fed from the tee handler, snapshotted from the analysis lane —
+ * every access is synchronized (a plain `size` read raced with the copy and
+ * could snapshot a half-written tail).
  */
 class LongContextBuffer(
     private val maxSeconds: Int = MAX_SECONDS,
@@ -26,27 +32,42 @@ class LongContextBuffer(
         const val MIN_CONTEXT_SEC = 10
     }
 
-    private val cap = maxSeconds * rate
+    private val cap = (maxSeconds * rate).coerceAtLeast(1)
     private val buf = ShortArray(cap)
     private val resampler = StreamingResampler()
-    var size = 0
-        private set
+    @Volatile
+    private var size = 0
 
     val secondsBuffered: Float
         get() = size.toFloat() / rate
 
     fun feed(hop: ShortArray, fromRate: Int) {
-        if (size >= cap || hop.isEmpty()) return
-        val conv = resampler.feed(hop, fromRate)
-        val n = minOf(conv.size, cap - size)
-        conv.copyInto(buf, size, 0, n)
-        size += n
+        if (hop.isEmpty()) return
+        synchronized(this) {
+            val conv = resampler.feed(hop, fromRate)
+            var i = 0
+            while (i < conv.size) {
+                if (size == cap) {
+                    // Slide off the oldest half; the memmove of ~1.9MB happens
+                    // once per half-buffer (~60s of audio at the default cap).
+                    val keep = cap - cap / 2
+                    buf.copyInto(buf, 0, keep, size)
+                    size -= keep
+                }
+                val n = minOf(conv.size - i, cap - size)
+                conv.copyInto(buf, size, i, i + n)
+                size += n
+                i += n
+            }
+        }
     }
 
-    fun snapshot(): ShortArray = buf.copyOf(size)
+    fun snapshot(): ShortArray = synchronized(this) { buf.copyOf(size) }
 
     fun reset() {
-        size = 0
-        resampler.reset()
+        synchronized(this) {
+            size = 0
+            resampler.reset()
+        }
     }
 }

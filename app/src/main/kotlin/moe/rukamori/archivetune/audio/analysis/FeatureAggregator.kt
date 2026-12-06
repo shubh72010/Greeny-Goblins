@@ -12,8 +12,10 @@ package moe.rukamori.archivetune.audio.analysis
  *
  * Confidence is normalized PER FEATURE (locked decision): bounded 0..1 features
  * use variance/0.25, BPM uses variance/3600 (60bpm spread = full disagreement),
- * key uses voter agreement. Overall confidence is the mean of per-feature
- * confidences; extras trigger below [CheckpointMath.CONFIDENCE_THRESHOLD].
+ * key uses voter agreement. Overall confidence is the mean of the per-feature
+ * confidences that were actually measured — tempo and key are only included when
+ * a window reported them, because the 3s path is spectral-only and scoring a
+ * constant would inflate the mean with a free point.
  */
 object FeatureAggregator {
     private const val BPM_FULL_DISAGREE_VAR = 3600f // 60bpm std
@@ -55,25 +57,20 @@ object FeatureAggregator {
         conf["brightness"] = boundedConf { it.brightness }
         conf["spectralFlux"] = boundedConf { it.spectralFlux }
         conf["onsetDensity"] = boundedConf { it.onsetDensity }
-        conf["rhythmicity"] = boundedConf { it.rhythmicity }
+        // No "rhythmicity" entry: windows report it as 0, so its variance is always
+        // 0 and it scored a permanent 1.0 — a free 1/9 on every track.
 
         val knownBpms = s.map { it.bpm }.filter { it > 0 }
         val bpmMean = if (knownBpms.isEmpty()) 0f else knownBpms.average().toFloat()
-        conf["bpm"] = when {
-            knownBpms.size < 2 -> 0.5f
-            else -> {
-                val m = bpmMean
-                val v = knownBpms.sumOf { ((it - m) * (it - m)).toDouble() }.toFloat() / knownBpms.size
-                (1f - v / BPM_FULL_DISAGREE_VAR).coerceIn(0f, 1f)
-            }
+        if (knownBpms.size >= 2) {
+            val m = bpmMean
+            val v = knownBpms.sumOf { ((it - m) * (it - m)).toDouble() }.toFloat() / knownBpms.size
+            conf["bpm"] = (1f - v / BPM_FULL_DISAGREE_VAR).coerceIn(0f, 1f)
         }
 
         val keys = s.mapNotNull { it.key }
         val keyMode = keys.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
-        conf["key"] = when {
-            keys.isEmpty() -> 0.5f
-            else -> keys.count { it == keyMode }.toFloat() / keys.size
-        }
+        if (keys.isNotEmpty()) conf["key"] = keys.count { it == keyMode }.toFloat() / keys.size
 
         val overall = conf.values.average().toFloat().coerceIn(0f, 1f)
         return AggregatedResult(
@@ -96,7 +93,4 @@ object FeatureAggregator {
     fun needsExtraSamples(result: AggregatedResult, extraTaken: Int): Boolean =
         result.overallConfidence < CheckpointMath.CONFIDENCE_THRESHOLD &&
             extraTaken < CheckpointMath.MAX_EXTRA_SAMPLES
-
-    /** Next adaptive sample goes at the midpoint of the largest evidence gap. */
-    fun nextExtraFraction(fired: Set<Double>): Double = CheckpointMath.largestGapMidpoint(fired)
 }

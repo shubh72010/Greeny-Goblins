@@ -66,7 +66,13 @@ class CoilBitmapLoader(
     override fun loadBitmap(uri: Uri): ListenableFuture<Bitmap> =
         scope.future(Dispatchers.IO) {
             val uriStr = uri.toString()
-            val currentSongId = (context as? moe.rukamori.archivetune.playback.MusicService)?.player?.currentMediaItem?.mediaId.orEmpty()
+            // ExoPlayer only allows player access on its application thread (main):
+            // reading currentMediaItem here on IO threw and the uncaught exception
+            // cancelled the whole MusicService scope (killing analysis/visualizers).
+            val currentSongId =
+                kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+                    (context as? moe.rukamori.archivetune.playback.MusicService)?.player?.currentMediaItem?.mediaId.orEmpty()
+                }
             if (currentSongId.isNotBlank() && BlockedArtwork.isBlocked(currentSongId)) {
                 throw IllegalStateException("Artwork blocked for song")
             }

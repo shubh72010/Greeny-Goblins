@@ -12,6 +12,8 @@ import timber.log.Timber
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.log10
 import kotlin.math.sqrt
 import moe.rukamori.archivetune.audio.essentia.EssentiaNative
 
@@ -31,6 +33,12 @@ object DspAnalyzer {
     private const val MAX_BPM = 200f
     private const val COMB_MAX_ELEM = 4
 
+    /** Band levels are mapped 0..1 over this dB range (mean magnitude, peak-normalized). */
+    private const val LEVEL_FLOOR_DB = -60f
+
+    /** 8 onsets/s reads as full scale in [analyze]'s onset-density feature. */
+    private const val ONSETS_FULL_SCALE = 8f
+
     /** Linear-interp resample, mono shorts. Locked choice for this phase: cheap + sufficient. */
     fun resampleLinearMono(input: ShortArray, fromRate: Int): ShortArray {
         if (fromRate == TARGET_RATE || input.isEmpty()) return input
@@ -49,37 +57,56 @@ object DspAnalyzer {
     /** Shared STFT front-end: Hann 2048/1024, magnitude spectra per frame. */
     internal fun stftMagnitudes(x: FloatArray): List<FloatArray> {
         val fft = DoubleFFT_1D(FRAME.toLong())
-        val hann = DoubleArray(FRAME) { 0.5 * (1 - cos(2 * PI * it / (FRAME - 1))) }
+        val hann = hannWindow()
+        val out = FloatArray(FRAME / 2 + 1)
         val mags = mutableListOf<FloatArray>()
         var pos = 0
         while (pos + FRAME <= x.size) {
             val buf = DoubleArray(FRAME) { x[pos + it] * hann[it] }
             fft.realForward(buf)
-            val m = FloatArray(FRAME / 2 + 1)
-            m[0] = buf[0].toFloat()
-            m[FRAME / 2] = buf[1].toFloat()
-            for (k in 1 until FRAME / 2) {
-                val re = buf[2 * k]
-                val im = buf[2 * k + 1]
-                m[k] = sqrt(re * re + im * im).toFloat() / (FRAME / 2)
-            }
-            mags.add(m)
+            magnitudes(buf, out)
+            mags.add(out.copyOf())
             pos += HOP
         }
         return mags
     }
 
-    /** Positive spectral-difference onset envelope, one value per frame. */
+    private fun hannWindow() = DoubleArray(FRAME) { 0.5 * (1 - cos(2 * PI * it / (FRAME - 1))) }
+
+    private fun magnitudes(buf: DoubleArray, out: FloatArray) {
+        // DC and Nyquist are real-only in jtransforms' realForward layout and
+        // must be scaled like every other bin (they used to be 1024x too large).
+        out[0] = (kotlin.math.abs(buf[0]) / (FRAME / 2)).toFloat()
+        out[FRAME / 2] = (kotlin.math.abs(buf[1]) / (FRAME / 2)).toFloat()
+        for (k in 1 until FRAME / 2) {
+            val re = buf[2 * k]
+            val im = buf[2 * k + 1]
+            out[k] = sqrt(re * re + im * im).toFloat() / (FRAME / 2)
+        }
+    }
+
+    /**
+     * Positive spectral-difference onset envelope, one value per frame.
+     * Normalized by the frame's own energy, so each value is the share of that
+     * frame's spectrum which is new: bounded, comparable across tracks, and it
+     * needs no magic scale factor downstream.
+     */
     internal fun fluxEnvelope(mags: List<FloatArray>): FloatArray {
         val envelope = FloatArray(mags.size)
         for (fi in 1 until mags.size) {
             val m = mags[fi]
             var flux = 0f
+            var power = 0f
             for (k in m.indices) {
-                val d = m[k] - mags[fi - 1][k]
+                val v = m[k]
+                power += v * v
+                val d = v - mags[fi - 1][k]
                 if (d > 0) flux += d * d
             }
-            envelope[fi] = flux / m.size
+            // Left unclipped: a frame can be almost entirely new (step change), and
+            // flattening those peaks would only hurt the comb filter. [analyze] clamps
+            // the mean it reports.
+            envelope[fi] = if (power > 1e-9f) flux / power else 0f
         }
         return envelope
     }
@@ -107,26 +134,84 @@ object DspAnalyzer {
         if (pcm16kMono.size < TARGET_RATE * LongContextBuffer.MIN_CONTEXT_SEC) {
             return LongContextResult(0f, 0f, null)
         }
-        val x = FloatArray(pcm16kMono.size) { pcm16kMono[it] / 32768f }
-        peakNormalize(x)
-        val mags = stftMagnitudes(x)
-        if (mags.size < 8) return LongContextResult(0f, 0f, null)
-        val envelope = fluxEnvelope(mags)
-        val estimate = estimateTempoV3(envelope, HOP.toFloat() / TARGET_RATE)
-        val (bpm, rhythmicity, candidates) = estimate
+        val pass = longContextPass(pcm16kMono) ?: return LongContextResult(0f, 0f, null)
+        val (bpm, rhythmicity) = estimateTempoV3(pass.envelope, HOP.toFloat() / TARGET_RATE)
+        return LongContextResult(bpm, rhythmicity, estimateKey(pass.chroma))
+    }
 
-        val key = estimateKey(mags, TARGET_RATE.toFloat() / FRAME)
-        return LongContextResult(bpm, rhythmicity, key)
+    /** Internal so tests can pin the chroma binning without a second implementation. */
+    internal class LongContextPass(val envelope: FloatArray, val chroma: FloatArray)
+
+    /**
+     * Onset envelope + chroma in one streaming pass over the shorts.
+     *
+     * This used to build a float copy of the whole buffer and keep all 1875
+     * magnitude frames (~7.7 MB, plus 1875 allocations) just to average them
+     * into 12 chroma values. Only the previous frame is needed for the flux, so
+     * the spectra are never retained and the PCM is windowed straight out of
+     * the ShortArray.
+     */
+    internal fun longContextPass(pcm: ShortArray): LongContextPass? {
+        var peak = 0
+        for (v in pcm) {
+            val a = if (v < 0) -v.toInt() else v.toInt()
+            if (a > peak) peak = a
+        }
+        if (peak < 2) return null // digital silence: nothing to normalize to
+        // Same as peakNormalize(FloatArray) { pcm[i] / 32768f }: the /32768 and the
+        // /peak cancel into 1/peak.
+        val scale = 1f / peak
+        val frames = (pcm.size - FRAME) / HOP + 1
+        if (frames < 8) return null
+
+        val fft = DoubleFFT_1D(FRAME.toLong())
+        val hann = hannWindow()
+        val buf = DoubleArray(FRAME)
+        val cur = FloatArray(FRAME / 2 + 1)
+        val prev = FloatArray(FRAME / 2 + 1)
+        val envelope = FloatArray(frames)
+        val chroma = FloatArray(12)
+        val hzPerBin = TARGET_RATE.toFloat() / FRAME
+        var pos = 0
+        for (fi in 0 until frames) {
+            for (i in 0 until FRAME) buf[i] = pcm[pos + i] * scale * hann[i]
+            fft.realForward(buf)
+            magnitudes(buf, cur)
+            if (fi > 0) {
+                var flux = 0f
+                var power = 0f
+                for (k in cur.indices) {
+                    val v = cur[k]
+                    power += v * v
+                    val d = v - prev[k]
+                    if (d > 0) flux += d * d
+                }
+                envelope[fi] = if (power > 1e-9f) flux / power else 0f
+            }
+            for (k in 2 until cur.size) {
+                val hz = k * hzPerBin
+                if (hz < 55 || hz > 4_000) continue
+                // Nearest semitone, not truncation: 261.6 Hz lands on 59.999 99 in
+                // float, so toInt() filed every C under B.
+                val midi = (12 * ln(hz / 440f) / ln(2f) + 69).roundToInt()
+                chroma[(midi % 12 + 12) % 12] += cur[k]
+            }
+            cur.copyInto(prev)
+            pos += HOP
+        }
+        return LongContextPass(envelope, chroma)
     }
 
     /**
-     * Tempo/key with cross-engine octave resolution: Essentia (BeatTrackerDegara
-     * + KeyExtractor) checked against the pure-JVM long-context pass
+     * Tempo/key with cross-engine octave resolution: Essentia (RhythmExtractor2013
+     * multifeature + KeyExtractor) checked against the pure-JVM long-context pass
      * (comb-filter tempo + Krumhansl key). Beat trackers classically double —
      * 8th-note energy mistaken for the beat (e.g. 96 BPM read as ~187) — so
      * two estimates an octave apart resolve to the lower: true >170 BPM is
-     * rare, doublings are not. [analysisSource] names the engine whose tempo
-     * survived, and the key follows it.
+     * rare, doublings are not. That prior applies to the *tempo* only: the key
+     * and its mode come from Essentia whenever it produced one, because folding
+     * the tempo used to throw away major/minor exactly on doubled tracks.
+     * [analysisSource] names the engine whose tempo survived.
      *
      * Half-time readings are reported as detected (88 for a track published as
      * 87 half-time / 174 double-time — both legitimate, so no genre prior is
@@ -150,11 +235,13 @@ object DspAnalyzer {
         // Breadcrumb for on-device diagnosis (logcat -s DspAnalyzer): shows which
         // engine delivered and what the loser said. Timber is a no-op in unit tests.
         Timber.d(
-            "tempoKey essBpm=%s jvmBpm=%.2f essErr=%s",
+            "tempoKey essBpm=%s essConf=%s jvmBpm=%.2f essErr=%s",
             ess?.bpm?.toString() ?: "–",
+            ess?.beatConfidence?.toString() ?: "–",
             jvm.bpm,
             essErr ?: "–",
         )
+        val essKey = noteNameToPitchClass(ess?.key)
         if (ess != null && jvm.bpm > 0) {
             val agreed = resolveOctave(ess.bpm.toFloat(), jvm.bpm)
             if (agreed != null) {
@@ -162,17 +249,21 @@ object DspAnalyzer {
                 return LongContextResult(
                     bpm = agreed,
                     rhythmicity = jvm.rhythmicity,
-                    key = if (essKept) noteNameToPitchClass(ess.key) ?: jvm.key else jvm.key,
-                    scale = ess.scale?.takeIf { essKept },
+                    key = essKey ?: jvm.key,
+                    scale = ess.scale?.takeIf { essKey != null },
                     analysisSource = if (essKept) "essentia" else "jvm",
                 )
             }
-            // Unrelated estimates: trust the primary (Essentia).
+            // Unrelated estimates: trust Essentia unless it reports its own
+            // confidence as "very low" (<1 on Essentia's 0..5.32 scale, see
+            // BeatTrackerMultiFeature) — then the comb filter is the better bet.
+            val essLowConfidence = (ess.beatConfidence ?: Float.MAX_VALUE) < 1f
+            if (essLowConfidence) return jvm.copy(analysisSource = "jvm")
             return LongContextResult(
                 bpm = ess.bpm.toFloat(),
                 rhythmicity = jvm.rhythmicity,
-                key = noteNameToPitchClass(ess.key) ?: jvm.key,
-                scale = ess.scale,
+                key = essKey ?: jvm.key,
+                scale = ess.scale?.takeIf { essKey != null },
                 analysisSource = "essentia",
             )
         }
@@ -183,8 +274,8 @@ object DspAnalyzer {
             return LongContextResult(
                 bpm = ess.bpm.toFloat(),
                 rhythmicity = 0f,
-                key = noteNameToPitchClass(ess.key),
-                scale = ess.scale,
+                key = essKey,
+                scale = ess.scale?.takeIf { essKey != null },
                 analysisSource = "essentia",
             )
         }
@@ -238,8 +329,11 @@ object DspAnalyzer {
     fun analyze(window16kMono: ShortArray): DspSample {
         if (window16kMono.size < FRAME) return silent()
         val x = FloatArray(window16kMono.size) { window16kMono[it] / 32768f }
-        peakNormalize(x)
+        // Loudness must be measured before the peak normalization below: normalizing
+        // first (the old order) turned rms into a crest factor, identical for a quiet
+        // dynamic master and a squashed one.
         val rms = sqrt(x.sumOf { (it * it).toDouble() }.toFloat() / x.size).coerceIn(0f, 1f)
+        peakNormalize(x)
 
         val mags = stftMagnitudes(x)
         if (mags.size < 3) return silent(rms)
@@ -248,41 +342,44 @@ object DspAnalyzer {
         var bassSum = 0f
         var midsSum = 0f
         var trebleSum = 0f
+        var bassBins = 0
+        var midsBins = 0
+        var trebleBins = 0
         var centroidSum = 0f
         var fluxSum = 0f
         val envelope = fluxEnvelope(mags)
         for (fi in mags.indices) {
             val m = mags[fi]
-            var tot = 0f
+            var power = 0f
             var wSum = 0f
             for (k in m.indices) {
                 val hz = k * hzPerBin
                 val v = m[k]
-                tot += v
-                wSum += v * hz
+                val p = v * v
+                power += p
+                wSum += p * hz
                 when {
-                    hz < 250 -> bassSum += v
-                    hz < 2_000 -> midsSum += v
-                    hz < 8_000 -> trebleSum += v
+                    hz < 250 -> { bassSum += v; bassBins++ }
+                    hz < 2_000 -> { midsSum += v; midsBins++ }
+                    hz < 8_000 -> { trebleSum += v; trebleBins++ }
                 }
             }
-            if (tot > 0) centroidSum += wSum / tot
+            // Energy-weighted centroid: weighting by magnitude biased it low.
+            if (power > 0) centroidSum += wSum / power
             if (fi > 0) fluxSum += envelope[fi]
         }
         val frames = mags.size.toFloat()
-        val bandTot = (bassSum + midsSum + trebleSum).takeIf { it > 0 } ?: 1f
-        val bass = (bassSum / bandTot).coerceIn(0f, 1f)
-        val mids = (midsSum / bandTot).coerceIn(0f, 1f)
-        val treble = (trebleSum / bandTot).coerceIn(0f, 1f)
+        // Mean magnitude per bin, not the band sum: the bands hold 32 / 224 / 768
+        // bins, so summing made treble dominate (~75% of a flat spectrum) and
+        // reported almost every track as treble-heavy.
+        val bass = level01(bassSum / bassBins.coerceAtLeast(1))
+        val mids = level01(midsSum / midsBins.coerceAtLeast(1))
+        val treble = level01(trebleSum / trebleBins.coerceAtLeast(1))
         val brightness = (centroidSum / frames / (TARGET_RATE / 2)).coerceIn(0f, 1f)
-        val spectralFlux = (fluxSum / frames * 40f).coerceIn(0f, 1f)
-
-        val hopSec = HOP.toFloat() / TARGET_RATE
+        val spectralFlux = (fluxSum / frames).coerceIn(0f, 1f)
         val onsets = pickOnsets(envelope)
-        val onsetDensity = (onsets.size / (x.size.toFloat() / TARGET_RATE) / 8f).coerceIn(0f, 1f)
-        // 3s-window BPM/key disabled during Essentia validation.
-        val (bpm, rhythmicity) = 0f to 0f
-        val windowKey = null
+        val onsetDensity = (onsets.size / (x.size.toFloat() / TARGET_RATE) / ONSETS_FULL_SCALE).coerceIn(0f, 1f)
+        // Tempo/key are long-context only: 3s windows are spectral-only evidence.
         return DspSample(
             rms = rms,
             bass = bass,
@@ -291,14 +388,21 @@ object DspAnalyzer {
             brightness = brightness,
             spectralFlux = spectralFlux,
             onsetDensity = onsetDensity,
-            rhythmicity = rhythmicity,
-            bpm = bpm,
-            key = windowKey,
+            rhythmicity = 0f,
+            bpm = 0f,
+            key = null,
         )
     }
 
+    /** Mean band magnitude (peak-normalized) → 0..1 over [LEVEL_FLOOR_DB, 0] dBFS. */
+    private fun level01(meanMag: Float): Float {
+        if (meanMag <= 1e-7f) return 0f
+        val db = 20f * log10(meanMag)
+        return ((db - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB).coerceIn(0f, 1f)
+    }
+
     private fun silent(rms: Float = 0f) =
-        DspSample(rms, 0.33f, 0.33f, 0.33f, 0f, 0f, 0f, 0f, 0f, null)
+        DspSample(rms, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, null)
 
     private fun peakNormalize(x: FloatArray) {
         var peak = 0f
@@ -325,42 +429,9 @@ object DspAnalyzer {
         return out
     }
 
-    // Internal (not private) so the tempo regression test can feed a proven-divergent
-    // envelope straight into the estimator, bypassing the STFT front-end.
-    internal fun estimateTempo(envelope: FloatArray, hopSec: Float): Pair<Float, Float> {
-        if (envelope.size < 8) return 0f to 0f
-        val mean = envelope.average().toFloat()
-        val centered = FloatArray(envelope.size) { envelope[it] - mean }
-        val minLag = (60f / MAX_BPM / hopSec).toInt().coerceAtLeast(1)
-        val maxLag = (60f / MIN_BPM / hopSec).toInt().coerceAtMost(envelope.size - 1)
-        if (maxLag <= minLag) return 0f to 0f
-        var energy = 0f
-        for (v in centered) energy += v * v
-        if (energy <= 1e-9f) return 0f to 0f
-        var bestLag = -1
-        var bestCorr = 0f
-        for (lag in minLag..maxLag) {
-            var c = 0f
-            for (i in 0 until envelope.size - lag) c += centered[i] * centered[i + lag]
-            val overlap = envelope.size - lag
-            c = c * envelope.size / (energy * overlap)
-            if (c > bestCorr) {
-                bestCorr = c
-                bestLag = lag
-            }
-        }
-        val rhythmicity = bestCorr.coerceIn(0f, 1f)
-        if (bestLag < 0 || rhythmicity < 0.12f) return 0f to rhythmicity
-        var bpm = 60f / (bestLag * hopSec)
-        while (bpm < MIN_BPM) bpm *= 2
-        while (bpm > MAX_BPM) bpm /= 2
-        return bpm to rhythmicity
-    }
-
     // v3 long-context tempo estimator: resonating comb filter on the onset envelope
     // (madmom / Böck & Krebs 2015 approach, simplified for offline use).
-    // Only used by analyzeLongContext; the 3s-window path keeps the original
-    // single-peak autocorrelation.
+    // Only used by analyzeLongContext; 3s windows carry no tempo at all.
     //
     // For each candidate lag τ, run an IIR comb filter y[n] = α·y[n-τ] + (1-α)·x[n]
     // over the entire envelope and measure output energy. A period that matches the
@@ -446,19 +517,11 @@ object DspAnalyzer {
     private val MAJOR = floatArrayOf(6.35f, 2.23f, 3.48f, 2.33f, 4.38f, 4.09f, 2.52f, 5.19f, 2.39f, 3.66f, 2.29f, 2.88f)
     private val MINOR = floatArrayOf(6.33f, 2.68f, 3.52f, 5.38f, 2.60f, 3.53f, 2.54f, 4.75f, 3.98f, 2.69f, 3.34f, 3.17f)
 
-    private fun estimateKey(mags: List<FloatArray>, hzPerBin: Float): Int? {
-        val chroma = FloatArray(12)
-        for (m in mags) {
-            for (k in 2 until m.size) {
-                val hz = k * hzPerBin
-                if (hz < 55 || hz > 4_000) continue
-                val midi = (12 * ln(hz / 440f) / ln(2f) + 69).toInt()
-                chroma[(midi % 12 + 12) % 12] += m[k]
-            }
-        }
-        val tot = chroma.sum()
+    /** Krumhansl correlation over an accumulated chroma vector (see [longContextPass]). */
+    private fun estimateKey(chromaIn: FloatArray): Int? {
+        val tot = chromaIn.sum()
         if (tot <= 1e-9f) return null
-        for (i in chroma.indices) chroma[i] /= tot
+        val chroma = FloatArray(12) { chromaIn[it] / tot }
         var bestKey = -1
         var bestCorr = 0.55f
         for (root in 0 until 12) {

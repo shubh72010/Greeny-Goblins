@@ -29,6 +29,8 @@ class CheckpointSampler(
     private val onCheckpoint: (mediaId: String, fraction: Double, positionMs: Long, durationMs: Long) -> Unit,
     /** Fired when a track ends (advance or natural end) with windows possibly unfinalized. */
     private val onTrackEnd: (oldMediaId: String?) -> Unit = {},
+    /** Fired on seek: captured PCM is no longer contiguous with playback. */
+    private val onSeek: () -> Unit = {},
 ) : Player.Listener {
     private var pollJob: Job? = null
     private var mediaId: String? = null
@@ -74,6 +76,7 @@ class CheckpointSampler(
         if (reason == Player.DISCONTINUITY_REASON_SEEK) {
             lastPosMs = newPosition.positionMs
             rearmSeekedBack(newPosition.positionMs)
+            runCatching { onSeek() }
         }
     }
 

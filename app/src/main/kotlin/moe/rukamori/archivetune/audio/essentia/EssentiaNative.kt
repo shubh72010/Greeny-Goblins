@@ -8,15 +8,21 @@
 package moe.rukamori.archivetune.audio.essentia
 
 /**
- * Thin bridge over the Essentia native build (BeatTrackerDegara + KeyExtractor).
+ * Thin bridge over the Essentia native build (RhythmExtractor2013 multifeature +
+ * TuningFrequency + KeyExtractor).
  *
- * Wire format from C++ is `bpm|key|scale`, e.g. `120|C|major`. The stub build
- * (ABIs without a libessentia.so prebuilt) returns `0|||<reason>`.
+ * Wire format from C++ is `bpm|key|scale|beatConfidence|keyStrength|tuningHz`,
+ * e.g. `128|A|minor|4.31|0.612|442.7`; the confidence/strength/tuning fields are
+ * optional so a shorter `120|C|major` still parses. The stub build (ABIs without
+ * a libessentia.so prebuilt) returns `0|||<reason>`.
  *
  * The external name MUST stay `nativeAnalyze`: it maps to the exported JNI
  * symbol `Java_..._EssentiaNative_nativeAnalyze` (see app/src/main/cpp/).
  * A previous `analyze` declaration matched no symbol and every call died
  * with UnsatisfiedLinkError — the whole Essentia path was silently dead.
+ *
+ * The native side takes PCM as shorts and resamples itself, so the 120 s buffer
+ * is never duplicated into a float array on the JVM heap.
  *
  * Essentia is AGPL-3.0, shipped as a dynamically-linked prebuilt .so.
  * GPLv3 §13 permits combining GPLv3 project code with AGPLv3 Essentia; the
@@ -44,7 +50,7 @@ object EssentiaNative {
     val isAvailable: Boolean
         get() = loadError == null
 
-    private external fun nativeAnalyze(samples: FloatArray, sampleRate: Int): String
+    private external fun nativeAnalyze(samples: ShortArray, sampleRate: Int): String
 
     /**
      * Essentia's global init/compute/shutdown is not thread-safe, and the
@@ -59,6 +65,12 @@ object EssentiaNative {
         val key: String?,
         val scale: String?,
         val error: String?,
+        /** BeatTrackerMultiFeature confidence, 0..5.32. Below 1 is "very low" per Essentia. */
+        val beatConfidence: Float? = null,
+        /** Key correlation strength, 0..1. */
+        val keyStrength: Float? = null,
+        /** Estimated A4 in Hz, used for the HPCP band placement. */
+        val tuningHz: Float? = null,
     )
 
     fun analyzeTrack(pcm: ShortArray, sampleRate: Int): EssentiaResult {
@@ -67,8 +79,7 @@ object EssentiaNative {
             return EssentiaResult(0, null, null, initError)
         }
         return try {
-            val floats = FloatArray(pcm.size) { pcm[it] / 32768f }
-            val raw = synchronized(nativeLock) { nativeAnalyze(floats, sampleRate) }
+            val raw = synchronized(nativeLock) { nativeAnalyze(pcm, sampleRate) }
             parseResult(raw)
         } catch (t: UnsatisfiedLinkError) {
             loadError = t.message ?: "Library not loaded"
@@ -83,17 +94,20 @@ object EssentiaNative {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return EssentiaResult(0, null, null, "Empty result from native layer")
         val parts = trimmed.split("|")
-        if (parts.size != 3) return EssentiaResult(0, null, null, "Unexpected result format: $trimmed")
         val bpm = parts[0].trim().toFloatOrNull()?.toInt() ?: 0
         if (bpm <= 0) {
-            val reason = parts[2].trim().ifEmpty { "native analysis failed" }
+            // Errors are `0|||<reason>`: the reason is the only non-blank field.
+            val reason = parts.drop(1).firstOrNull { it.isNotBlank() }?.trim() ?: "native analysis failed"
             return EssentiaResult(0, null, null, reason)
         }
         return EssentiaResult(
             bpm = bpm,
-            key = parts[1].trim().ifEmpty { null },
-            scale = parts[2].trim().ifEmpty { null },
+            key = parts.getOrNull(1)?.trim()?.ifEmpty { null },
+            scale = parts.getOrNull(2)?.trim()?.ifEmpty { null },
             error = null,
+            beatConfidence = parts.getOrNull(3)?.trim()?.toFloatOrNull(),
+            keyStrength = parts.getOrNull(4)?.trim()?.toFloatOrNull(),
+            tuningHz = parts.getOrNull(5)?.trim()?.toFloatOrNull(),
         )
     }
 }

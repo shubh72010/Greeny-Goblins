@@ -30,9 +30,10 @@ class TrackAnalysisOrchestrator(
     private val isLocalPlayback: () -> Boolean = { true },
 ) {
     companion object {
-        // v7: real Essentia (rebuilt 2026-09-25 with full dep closure) replaces
-        // the dead blob — outputs change across the board, so replay everything.
-        const val ANALYSIS_VERSION = 7
+        // v8: feature scales fixed (band means instead of bin-count-biased sums,
+        // absolute rms, frame-relative flux, key no longer dropped on an octave
+        // fold) — stored profiles are not comparable with v7, replay everything.
+        const val ANALYSIS_VERSION = 8
         /** Partial finalization needs at least this many windows; one window isn't evidence. */
         const val MIN_PARTIAL_WINDOWS = 2
     }
@@ -41,7 +42,7 @@ class TrackAnalysisOrchestrator(
     private val contextBuffer = LongContextBuffer()
     private var lastMediaId: String? = null
     private val scheduler = AnalysisScheduler(scope)
-    private val sampler = CheckpointSampler(scope, player, ::onCheckpoint, ::finalizePartial)
+    private val sampler = CheckpointSampler(scope, player, ::onCheckpoint, ::finalizePartial, ::onSeek)
     private val samples = mutableMapOf<String, MutableList<FeatureAggregator.SamplePoint>>()
     private val extrasTaken = mutableMapOf<String, Int>()
     private val cacheChecked = mutableSetOf<String>()
@@ -65,6 +66,18 @@ class TrackAnalysisOrchestrator(
         runCatching {
             buffer.write(hop, sampleRate)
             contextBuffer.feed(hop, sampleRate)
+        }
+    }
+
+    /**
+     * Seek invalidates both captures: the ring buffer would otherwise hand a window
+     * that straddles the discontinuity to the STFT, and the long-context buffer
+     * would splice two unrelated parts of the track into one tempo/key pass.
+     */
+    private fun onSeek() {
+        runCatching {
+            buffer.reset()
+            contextBuffer.reset()
         }
     }
 

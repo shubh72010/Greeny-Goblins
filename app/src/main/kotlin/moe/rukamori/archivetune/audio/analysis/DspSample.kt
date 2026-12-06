@@ -9,6 +9,8 @@ package moe.rukamori.archivetune.audio.analysis
 
 /**
  * One 3-second analysis sample. Bounded features are normalized 0..1.
+ * [rms] is absolute (measured before the timbre features peak-normalize);
+ * [bass]/[mids]/[treble] are band levels spanning -60..0 dBFS.
  * [bpm] is 0 when indeterminate; [key] is null when indeterminate (0..11 = C..B).
  */
 data class DspSample(

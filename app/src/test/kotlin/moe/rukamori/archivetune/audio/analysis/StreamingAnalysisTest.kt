@@ -43,12 +43,23 @@ class StreamingAnalysisTest {
     }
 
     @Test
-    fun bufferCapsAt120Seconds() {
+    fun bufferNeverExceedsCapAndKeepsTheLatest() {
         val buf = LongContextBuffer()
-        val hop = ShortArray(16_000) { 1000 }
-        repeat(150) { buf.feed(hop, 16_000) }
-        assertEquals(120, buf.secondsBuffered.toInt())
-        assertEquals(120 * 16_000, buf.snapshot().size)
+        val hop = ShortArray(16_000)
+        var maxBuffered = 0f
+        repeat(150) { s ->
+            hop.fill((s + 1).toShort())
+            buf.feed(hop, 16_000)
+            maxBuffered = maxOf(maxBuffered, buf.secondsBuffered)
+        }
+        // Never over the cap; trim happens in half-buffer chunks, so it can sit
+        // between cap/2 and cap depending on where in the cycle playback stops.
+        assertTrue("max=$maxBuffered", maxBuffered <= 120f)
+        assertTrue("buffered=${buf.secondsBuffered}", buf.secondsBuffered >= 60f)
+        // Slid off the oldest audio: the tail is the last hop fed, not the first.
+        val snap = buf.snapshot()
+        assertEquals(150.toShort(), snap.last())
+        assertTrue("first=${snap.first()}", snap.first() < 150.toShort())
     }
 
     @Test

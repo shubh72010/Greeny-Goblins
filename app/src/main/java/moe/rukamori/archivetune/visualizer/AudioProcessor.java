@@ -37,6 +37,10 @@ public class AudioProcessor {
     private float[] magnitude;
     private float[] hann;
     private DoubleFFT_1D fft;
+    private int[] mBandBinLo;
+    private int[] mBandBinHi;
+    /** A-weighting in dB for each band centre (IEC 61672-1). */
+    private float[] mBandAWeightDb;
 
     private final int[] mRawFFT = new int[512];
 
@@ -54,12 +58,21 @@ public class AudioProcessor {
     // 3-Band Auto-Gain State (Bass, Mids, Highs)
     private final float[] mRunningMax = {0.01f, 0.01f, 0.01f};
     private final float[] mBandGain = {1.0f, 1.0f, 1.0f};
-    private float mManualGain = 4.0f;
+    // 1.0 default = the glyph path's UI default. Haptics and BNMV construct their
+    // own AudioProcessor without calling setManualGain, so a 4.0 default made them
+    // run 4x hotter than the glyphs and clip the beat detector.
+    private float mManualGain = 1.0f;
 
     private static final float DECAY_SLOW = 0.998f;
     private static final float GAIN_SMOOTHING_ATTACK = 0.15f;
     private static final float GAIN_SMOOTHING_DECAY = 0.02f;
     private static final float TARGET_PEAK = 0.6f;
+
+    /** The per-frame constants above were tuned at this hop; anything else is rescaled. */
+    private static final float REF_FRAME_SEC = 0.010f;
+
+    /** Band level is mapped 0..1 over this dB range below full scale. */
+    private static final float LEVEL_FLOOR_DB = -60f;
 
     public AudioProcessor() {
         updateFFTSize();
@@ -93,6 +106,21 @@ public class AudioProcessor {
         this.fft = new DoubleFFT_1D(fftSize);
         this.mFftBuffer = new double[fftSize * 2];
         this.magnitude = new float[fftSize / 2 + 1];
+
+        // Per-band bin span. A 512-band log scale is sub-bin at 30 Hz and several
+        // bins wide above 2 kHz, so each band reads a span, not a single bin.
+        this.mBandBinLo = new int[512];
+        this.mBandBinHi = new int[512];
+        int maxBin = magnitude.length - 1;
+        this.mBandAWeightDb = new float[512];
+        for (int i = 0; i < 512; i++) {
+            int lo = (int) Math.floor(FFT_FREQ_RANGES[i][0] / hzPerBin);
+            int hi = (int) Math.ceil(FFT_FREQ_RANGES[i][1] / hzPerBin);
+            mBandBinLo[i] = Math.max(1, Math.min(lo, maxBin));
+            mBandBinHi[i] = Math.max(mBandBinLo[i], Math.min(hi, maxBin));
+            float fCenter = (FFT_FREQ_RANGES[i][0] + FFT_FREQ_RANGES[i][1]) / 2f;
+            mBandAWeightDb[i] = aWeightDb(fCenter);
+        }
         
         // Hann window must match the actual audio window, not the padded FFT size
         this.hann = buildHannWindow(analysisWindow);
@@ -135,22 +163,27 @@ public class AudioProcessor {
             double im = mFftBuffer[2 * i + 1];
             float mag = (float) (Math.hypot(re, im) / (analysisWindow / 2.0));
             float freq = i * hzPerBin;
-            
-            float boost = 1f + (freq / 10000f) * 4f;
-            float rawMag = mag * boost;
-            
+
             if (i < magnitude.length) {
-                magnitude[i] = rawMag;
-                if (freq < 250f) bandMax[0] = Math.max(bandMax[0], rawMag);
-                else if (freq < 4000f) bandMax[1] = Math.max(bandMax[1], rawMag);
-                else if (freq <= 16000f) bandMax[2] = Math.max(bandMax[2], rawMag);
+                magnitude[i] = mag;
+                if (freq < 250f) bandMax[0] = Math.max(bandMax[0], mag);
+                else if (freq < 4000f) bandMax[1] = Math.max(bandMax[1], mag);
+                else if (freq <= 16000f) bandMax[2] = Math.max(bandMax[2], mag);
             }
         }
 
+        // Smoothing constants are defined per 10 ms frame; rescale them to the
+        // actual hop so 48 kHz / high-res hops do not run a different response
+        // from 44.1 kHz ones (the display lagged on one and flickered on the other).
+        float frameRatio = Math.max(0.05f, (hopBuffer.length / (float) sampleRate) / REF_FRAME_SEC);
+        float slowDecay = decayPerFrame(sourceType == SourceType.MIC ? 0.995f : DECAY_SLOW, frameRatio);
+        float riseDecay = decayPerFrame(0.7f, frameRatio);
+        float gainAttack = smoothingPerFrame(sourceType == SourceType.MIC ? 0.2f : GAIN_SMOOTHING_ATTACK, frameRatio);
+        float gainDecay = smoothingPerFrame(sourceType == SourceType.MIC ? 0.04f : GAIN_SMOOTHING_DECAY, frameRatio);
+
         // AGC Logic...
         for (int i = 0; i < 3; i++) {
-            float slowDecay = (sourceType == SourceType.MIC) ? 0.995f : DECAY_SLOW;
-            float decay = bandMax[i] > mRunningMax[i] ? 0.7f : slowDecay;
+            float decay = bandMax[i] > mRunningMax[i] ? riseDecay : slowDecay;
             mRunningMax[i] = Math.max(mRunningMax[i] * decay, bandMax[i]);
             float effectiveMax = Math.max(mRunningMax[i], 0.001f);
             float target = TARGET_PEAK;
@@ -168,14 +201,8 @@ public class AudioProcessor {
                     if (effectiveMax < 0.001f) desiredGain = Math.min(desiredGain, 1.0f);
                 }
             }
-            
-            float smoothing;
-            if (sourceType == SourceType.MIC) {
-                // Mic needs to be more responsive to ambient changes
-                smoothing = desiredGain < mBandGain[i] ? 0.2f : 0.04f;
-            } else {
-                smoothing = desiredGain < mBandGain[i] ? GAIN_SMOOTHING_ATTACK : GAIN_SMOOTHING_DECAY;
-            }
+
+            float smoothing = desiredGain < mBandGain[i] ? gainAttack : gainDecay;
 
             if (sourceType == SourceType.NETWORK || sourceType == SourceType.VIZUALIZER) {
                 mBandGain[i] = 1.0f;
@@ -207,17 +234,48 @@ public class AudioProcessor {
             
             float gain = interpolatedGain * mManualGain;
 
-            float continuousBin = fCenter / hzPerBin;
-            int b0 = (int) continuousBin;
-            int b1 = Math.min(b0 + 1, magnitude.length - 1);
-            float t = continuousBin - b0;
-            float logMag = magnitude[b0] * (1f - t) + magnitude[b1] * t;
-            
-            int rawVal = (int) Math.min(4095, logMag * 4095f * gain);
-            mRawFFT[i] = rawVal;
+            // Peak over the band's span instead of a 2-bin lerp around its centre:
+            // the lerp sampled one bin per band, which scattered the display on
+            // isolated partials and repeated the same bins across all sub-90 Hz bands.
+            float bandPeak = 0f;
+            for (int b = mBandBinLo[i]; b <= mBandBinHi[i]; b++) {
+                if (magnitude[b] > bandPeak) bandPeak = magnitude[b];
+            }
+
+            // dB scale, A-weighted. Linear magnitude * gain spent almost the whole
+            // 0..4095 range inside a couple of dB around the AGC target — quiet
+            // bands sat at 0 and loud ones at 4095, so the display snapped between
+            // two levels instead of following the music. A-weighting replaces the
+            // old ad-hoc `1 + freq/10000 * 4` treble boost with the standard
+            // equal-loudness curve (IEC 61672-1).
+            float db = 20f * (float) Math.log10(Math.max(bandPeak * gain, 1e-6f)) + mBandAWeightDb[i];
+            float level = (db - LEVEL_FLOOR_DB) / -LEVEL_FLOOR_DB;
+            if (level < 0f) level = 0f;
+            else if (level > 1f) level = 1f;
+            mRawFFT[i] = (int) (level * 4095f);
         }
 
         return new AudioFrameResult(mRawFFT.clone());
+    }
+
+    /** Per-frame multiplier `perFrame` held for `frames` reference frames. */
+    private static float decayPerFrame(float perFrame, float frames) {
+        return (float) Math.pow(perFrame, frames);
+    }
+
+    /** Per-frame blend factor (exponential smoother) held for `frames` reference frames. */
+    private static float smoothingPerFrame(float perFrame, float frames) {
+        return 1f - (float) Math.pow(1.0 - perFrame, frames);
+    }
+
+    /** IEC 61672-1 A-weighting, 0 dB at 1 kHz. */
+    private static float aWeightDb(float f) {
+        double f2 = f * f;
+        double num = 12194.0 * 12194.0 * f2 * f2;
+        double den = (f2 + 20.6 * 20.6)
+                * Math.sqrt((f2 + 107.7 * 107.7) * (f2 + 737.9 * 737.9))
+                * (f2 + 12194.0 * 12194.0);
+        return (float) (20.0 * Math.log10(num / den) + 2.0);
     }
 
     private static float[] buildHannWindow(int size) {
