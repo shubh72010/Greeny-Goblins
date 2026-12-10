@@ -273,6 +273,8 @@ jobs:
           # Canonical dist dir - single source, no duplicate checksum paths (P2)
           mkdir -p dist
           cp "$RELEASE_APK" dist/app-release.apk
+          # Updater.kt constructs app-{gms|foss}-{device}-{arch}-release.apk directly (no asset lookup) - publish under that name too or in-app update 404s.
+          cp "$RELEASE_APK" dist/app-gms-mobile-universal-release.apk
           cp "$DEBUG_APK" dist/app-debug.apk
           ls -lh dist/
           # Record actual sizes/fingerprints for release notes (P2 - no hardcoded 33M/69M)
@@ -536,6 +538,7 @@ jobs:
           generate_release_notes: false
           files: |
             dist/app-release.apk
+            dist/app-gms-mobile-universal-release.apk
             dist/app-debug.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
