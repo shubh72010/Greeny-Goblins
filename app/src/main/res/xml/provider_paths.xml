@@ -9,4 +9,10 @@
     <cache-path
         name="images"
         path="images/" />
+    <cache-path
+        name="app_update"
+        path="app_update/" />
+    <cache-path
+        name="videos"
+        path="videos/" />
 </paths>
