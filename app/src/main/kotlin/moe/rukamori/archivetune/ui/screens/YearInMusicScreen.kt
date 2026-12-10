@@ -13,8 +13,17 @@ import android.content.Intent
 import android.view.View
 import android.view.ViewTreeObserver
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -24,6 +33,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -38,12 +48,9 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularWavyProgressIndicator
@@ -51,39 +58,46 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -95,17 +109,17 @@ import coil3.request.allowHardware
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
-import moe.rukamori.archivetune.ui.theme.heroNumber
-import moe.rukamori.archivetune.ui.menu.ArtistMenu
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.constants.DisableBlurKey
 import moe.rukamori.archivetune.db.entities.Album
 import moe.rukamori.archivetune.db.entities.Artist
 import moe.rukamori.archivetune.db.entities.Song
 import moe.rukamori.archivetune.db.entities.SongWithStats
-import moe.rukamori.archivetune.ui.component.LocalMenuState
 import moe.rukamori.archivetune.ui.component.IconButton
+import moe.rukamori.archivetune.ui.component.LocalMenuState
+import moe.rukamori.archivetune.ui.menu.ArtistMenu
 import moe.rukamori.archivetune.ui.menu.SongMenu
+import moe.rukamori.archivetune.ui.theme.heroNumber
 import moe.rukamori.archivetune.ui.utils.ThumbnailShapeKind
 import moe.rukamori.archivetune.ui.utils.rememberThumbnailShape
 import moe.rukamori.archivetune.utils.ComposeToImage
@@ -116,26 +130,29 @@ import moe.rukamori.archivetune.viewmodels.YearInMusicUiState
 import moe.rukamori.archivetune.viewmodels.YearInMusicViewModel
 import java.text.NumberFormat
 import kotlin.coroutines.resume
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.random.Random
 
-private val RecapBlack = Color(0xFF070707)
-private val RecapSurfaceHigh = Color(0xFF1D1D1D)
-private val RecapRed = Color(0xFFFF0033)
-private val RecapRedDeep = Color(0xFFB60024)
-private val RecapCream = Color(0xFFFFF7EF)
-private val RecapYellow = Color(0xFFFFD447)
-private val RecapGreen = Color(0xFF1ED760)
-private val RecapPurple = Color(0xFF8A2CFF)
-private val RecapBlue = Color(0xFF7CB7FF)
-private val RecapSurface = Color(0xFF121212)
-private val RecapPink = Color(0xFFFF8BDE)
-private val RecapLime = Color(0xFFDFFF3E)
-private val RecapInk = Color(0xFF151515)
+// 2026 Wrapped palette — reference system: saturated orange field, ink black,
+// huge condensed numerals, tracked micro-labels, pixel heat blocks, yellow pill.
+private val WrappedOrange = Color(0xFFE85002)
+private val WrappedYellow = Color(0xFFF16001)
+private val WrappedBlack = Color(0xFF000000)
+private val WrappedInkSoft = Color(0xFF333333)
+private val WrappedCream = Color(0xFFF9F9F9)
 
-private object RecapTokens {
-    val SectionRadius = 24.dp
-    val ItemRadius = 18.dp
-    val ShareVerticalPadding = 14.dp
-}
+// User-supplied brand palette only: Dark Gray -> Gray -> branding gradient
+// (#C10801, #F16001) -> Branding orange #E85002.
+private val HeatRamp =
+    listOf(
+        Color(0xFF333333),
+        Color(0xFF646464),
+        Color(0xFFC10801),
+        Color(0xFFF16001),
+        Color(0xFFE85002),
+        Color(0xFFD9C3AB),
+    )
 
 @Composable
 fun YearInMusicScreen(
@@ -186,23 +203,36 @@ private fun YearInMusicRecapScreen(
     var isGeneratingImage by remember { mutableStateOf(false) }
     var isShareCaptureMode by remember { mutableStateOf(false) }
     var currentCardBounds by remember { mutableStateOf<Rect?>(null) }
+    var currentPage by remember { mutableIntStateOf(0) }
+
+    // One shared drift clock for every card: blobs read the same global time,
+    // so leaving and returning to a page never snaps them back. Ping-pong
+    // (Reverse) keeps the loop seamless instead of jumping at the wrap.
+    val driftTransition = rememberInfiniteTransition(label = "wrappedDrift")
+    val driftProgress by driftTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec =
+            infiniteRepeatable(
+                animation = tween(durationMillis = 18000, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+        label = "wrappedDriftTime",
+    )
+    val driftTime = driftProgress * (2 * Math.PI).toFloat()
 
     val cards = rememberYearInMusicCards(content)
-    val pagerState = rememberPagerState(pageCount = { cards.size })
-    val currentPage by remember(cards, pagerState) {
-        derivedStateOf { pagerState.currentPage.coerceIn(0, cards.lastIndex.coerceAtLeast(0)) }
-    }
-    val canShare by remember(content, isShareCaptureMode, cards, currentPage) {
+    val canShare by remember(content, isShareCaptureMode, cards) {
         derivedStateOf { content.hasData && !isShareCaptureMode && cards.getOrNull(currentPage) != null }
     }
 
     LaunchedEffect(content.selectedYear) {
-        pagerState.scrollToPage(0)
+        currentPage = 0
     }
 
     LaunchedEffect(cards) {
-        if (pagerState.currentPage > cards.lastIndex) {
-            pagerState.scrollToPage(cards.lastIndex.coerceAtLeast(0))
+        if (currentPage > cards.lastIndex) {
+            currentPage = cards.lastIndex.coerceAtLeast(0)
         }
     }
 
@@ -210,16 +240,18 @@ private fun YearInMusicRecapScreen(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(RecapBlack),
+                .background(WrappedBlack),
     ) {
         RecapBackdrop(
             enabled = !disableBlur && !isShareCaptureMode,
             modifier = Modifier.fillMaxSize(),
         )
 
-        RecapCardPager(
+        RecapCardStage(
             cards = cards,
-            pagerState = pagerState,
+            currentPage = currentPage,
+            onPageChange = { currentPage = it },
+            driftTime = driftTime,
             isShareCaptureMode = isShareCaptureMode,
             onCardBoundsChanged = { currentCardBounds = it },
             onTopSongLongClick = { song ->
@@ -242,9 +274,7 @@ private fun YearInMusicRecapScreen(
                     )
                 }
             },
-            modifier =
-                Modifier
-                    .fillMaxSize(),
+            modifier = Modifier.fillMaxSize(),
         )
 
         if (canShare) {
@@ -263,7 +293,7 @@ private fun YearInMusicRecapScreen(
                                 val raw =
                                     ComposeToImage.captureViewBitmap(
                                         view = view,
-                                        backgroundColor = RecapBlack.toArgb(),
+                                        backgroundColor = WrappedBlack.toArgb(),
                                     )
                                 val bounds = currentCardBounds
                                 val cardBitmap =
@@ -283,13 +313,13 @@ private fun YearInMusicRecapScreen(
                                         source = cardBitmap,
                                         targetWidth = 1080,
                                         targetHeight = 1920,
-                                        backgroundColor = RecapBlack.toArgb(),
+                                        backgroundColor = WrappedBlack.toArgb(),
                                     )
                                 val uri =
                                     ComposeToImage.saveBitmapAsFile(
                                         context = context,
                                         bitmap = fitted,
-                                        fileName = "ArchiveTune_YearInMusic_${content.selectedYear}_${currentPage + 1}",
+                                        fileName = "JusPlayer_Wrapped_${content.selectedYear}_${currentPage + 1}",
                                     )
                                 val shareIntent =
                                     Intent(Intent.ACTION_SEND).apply {
@@ -339,6 +369,8 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
         content.topSongs,
         content.topArtists,
         content.topAlbums,
+        content.monthlyPlayTime,
+        content.peakHour,
         introLabel,
         totalsLabel,
         topTrackLabel,
@@ -356,6 +388,7 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
                         year = content.selectedYear,
                         totalListeningTime = content.totalListeningTime,
                         totalSongsPlayed = content.totalSongsPlayed,
+                        monthlyPlayTime = content.monthlyPlayTime,
                         label = introLabel,
                     ),
                 )
@@ -363,6 +396,8 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
                     YearInMusicRecapCard.Totals(
                         totalListeningTime = content.totalListeningTime,
                         totalSongsPlayed = content.totalSongsPlayed,
+                        monthlyPlayTime = content.monthlyPlayTime,
+                        peakHour = content.peakHour,
                         topSong = content.topSongsStats.firstOrNull(),
                         topArtist = content.topArtists.firstOrNull(),
                         label = totalsLabel,
@@ -373,6 +408,7 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
                         YearInMusicRecapCard.TopSong(
                             song = topSong,
                             originalSong = content.topSongs.firstOrNull { it.id == topSong.id } ?: content.topSongs.firstOrNull(),
+                            totalListeningTime = content.totalListeningTime,
                             label = topTrackLabel,
                         ),
                     )
@@ -398,6 +434,8 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
                         year = content.selectedYear,
                         totalListeningTime = content.totalListeningTime,
                         totalSongsPlayed = content.totalSongsPlayed,
+                        monthlyPlayTime = content.monthlyPlayTime,
+                        peakHour = content.peakHour,
                         topSongs = content.topSongsStats,
                         topArtists = content.topArtists,
                         topAlbums = content.topAlbums,
@@ -409,60 +447,116 @@ private fun rememberYearInMusicCards(content: YearInMusicUiState.Content): List<
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/**
+ * Fixed stage: the screen/background never moves. Only the card content
+ * animates (AnimatedContent fade+rise) and the blobs drift/morph to the next
+ * card's palette underneath. Swipe left/right or tap to change card.
+ */
 @Composable
-private fun RecapCardPager(
+private fun RecapCardStage(
     cards: List<YearInMusicRecapCard>,
-    pagerState: PagerState,
+    currentPage: Int,
+    onPageChange: (Int) -> Unit,
+    driftTime: Float,
     isShareCaptureMode: Boolean,
     onCardBoundsChanged: (Rect) -> Unit,
     onTopSongLongClick: (Song) -> Unit,
     onTopArtistLongClick: (Artist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val coroutineScope = rememberCoroutineScope()
-    val verticalPadding = if (isShareCaptureMode) RecapTokens.ShareVerticalPadding else 0.dp
+    val currentCard = cards.getOrNull(currentPage)
+    if (currentCard == null) {
+        Box(modifier = modifier.fillMaxSize())
+        return
+    }
 
-    HorizontalPager(
-        state = pagerState,
-        key = { index -> cards.getOrNull(index)?.id ?: "stale_year_in_music_page_$index" },
-        userScrollEnabled = !isShareCaptureMode,
-        modifier = modifier.padding(vertical = verticalPadding),
-    ) { page ->
-        val card = cards.getOrNull(page)
-        if (card == null) {
-            Box(modifier = Modifier.fillMaxSize())
-            return@HorizontalPager
+    // Blob morph: animate a blend factor from the previous card's blobs to the
+    // current card's; the ambient draws lerped positions/colours.
+    val blend = remember { Animatable(1f) }
+    var previousCard by remember { mutableStateOf<YearInMusicRecapCard?>(null) }
+    LaunchedEffect(currentCard) {
+        if (previousCard != null && previousCard != currentCard) {
+            blend.snapTo(0f)
+            blend.animateTo(1f, tween(durationMillis = 500))
         }
-        val canAdvance = !isShareCaptureMode && page == pagerState.currentPage && page < cards.lastIndex
-        RecapCardFrame(
-            card = card,
-            applySafeContentInsets = !isShareCaptureMode,
-            onCardClick = {
-                if (canAdvance) {
-                    coroutineScope.launch {
-                        pagerState.animateScrollToPage(page + 1)
-                    }
+        previousCard = currentCard
+    }
+
+    Box(
+        modifier =
+            modifier
+                .fillMaxSize()
+                .padding(vertical = if (isShareCaptureMode) 14.dp else 0.dp)
+                .pointerInput(currentCard, isShareCaptureMode) {
+                if (isShareCaptureMode) return@pointerInput
+                var totalDrag = 0f
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        val threshold = 90.dp.toPx()
+                        when {
+                            totalDrag < -threshold && currentPage < cards.lastIndex ->
+                                onPageChange(currentPage + 1)
+                            totalDrag > threshold && currentPage > 0 ->
+                                onPageChange(currentPage - 1)
+                        }
+                        totalDrag = 0f
+                    },
+                    onDragCancel = { totalDrag = 0f },
+                ) { _, dragAmount ->
+                    totalDrag += dragAmount
+                }
+            }.onGloballyPositioned { coordinates ->
+                onCardBoundsChanged(coordinates.boundsInRoot())
+            },
+    ) {
+        WrappedAmbientBackground(
+            card = currentCard,
+            previousCard = previousCard,
+            blend = if (isShareCaptureMode) 1f else blend.value,
+            time = driftTime,
+            animate = !isShareCaptureMode,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        AnimatedContent(
+            targetState = currentCard,
+            transitionSpec = {
+                if (isShareCaptureMode) {
+                    androidx.compose.animation.EnterTransition.None togetherWith androidx.compose.animation.ExitTransition.None
+                } else {
+                    (fadeIn(tween(durationMillis = 350)) + slideInVertically(tween(durationMillis = 350)) { it / 14 }) togetherWith
+                        (fadeOut(tween(durationMillis = 250)) + slideOutVertically(tween(durationMillis = 250)) { -it / 18 })
                 }
             },
-            canAdvance = canAdvance,
-            onTopSongLongClick = onTopSongLongClick,
-            onTopArtistLongClick = onTopArtistLongClick,
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .onGloballyPositioned { coordinates ->
-                        if (page == pagerState.currentPage) {
-                            onCardBoundsChanged(coordinates.boundsInRoot())
-                        }
-                    },
-        )
+            label = "wrappedCardContent",
+            modifier = Modifier.fillMaxSize(),
+        ) { card ->
+            val page = cards.indexOfFirst { it.id == card.id }.coerceAtLeast(0)
+            val canAdvance = !isShareCaptureMode && page == currentPage && page < cards.lastIndex
+            RecapCardFrame(
+                card = card,
+                page = page,
+                pageCount = cards.size,
+                showProgress = !isShareCaptureMode,
+                applySafeContentInsets = !isShareCaptureMode,
+                onCardClick = {
+                    if (canAdvance) onPageChange(page + 1)
+                },
+                canAdvance = canAdvance,
+                onTopSongLongClick = onTopSongLongClick,
+                onTopArtistLongClick = onTopArtistLongClick,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
     }
 }
 
 @Composable
 private fun RecapCardFrame(
     card: YearInMusicRecapCard,
+    page: Int,
+    pageCount: Int,
+    showProgress: Boolean,
     applySafeContentInsets: Boolean,
     onCardClick: () -> Unit,
     canAdvance: Boolean,
@@ -470,118 +564,79 @@ private fun RecapCardFrame(
     onTopArtistLongClick: (Artist) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val gradient =
-        remember(card.id) {
-            when (card) {
-                is YearInMusicRecapCard.Empty -> listOf(RecapSurfaceHigh, RecapBlack)
-                is YearInMusicRecapCard.Intro -> listOf(RecapRedDeep, RecapBlack, RecapSurface)
-                is YearInMusicRecapCard.Totals -> listOf(RecapRed, RecapBlack, RecapPurple.copy(alpha = 0.72f))
-                is YearInMusicRecapCard.TopSong -> listOf(RecapBlack, RecapRedDeep, RecapBlack)
-                is YearInMusicRecapCard.RankedArtists -> listOf(RecapBlack, RecapSurface, RecapRedDeep)
-                is YearInMusicRecapCard.RankedAlbums -> listOf(RecapRedDeep, RecapBlack, RecapSurface)
-                is YearInMusicRecapCard.Summary -> listOf(RecapBlack, RecapRedDeep, RecapPurple.copy(alpha = 0.78f))
-            }
+    Box(
+        modifier =
+            modifier
+                .clickable(enabled = canAdvance, onClick = onCardClick),
+    ) {
+        // Background/ambient lives in RecapCardStage (stationary); this frame
+        // is content only, so AnimatedContent moves text, never the screen.
+        when (card) {
+            is YearInMusicRecapCard.Empty ->
+                EmptyRecapCard(card, applySafeContentInsets)
+            is YearInMusicRecapCard.Intro ->
+                IntroRecapCard(card, applySafeContentInsets)
+            is YearInMusicRecapCard.Totals ->
+                TotalsRecapCard(card, applySafeContentInsets)
+            is YearInMusicRecapCard.TopSong ->
+                TopSongRecapCard(
+                    card = card,
+                    applySafeContentInsets = applySafeContentInsets,
+                    onClick = onCardClick,
+                    onLongClick = { card.originalSong?.let(onTopSongLongClick) },
+                )
+            is YearInMusicRecapCard.RankedArtists ->
+                RankedArtistsRecapCard(card, applySafeContentInsets, onTopArtistLongClick)
+            is YearInMusicRecapCard.RankedAlbums ->
+                RankedAlbumsRecapCard(card, applySafeContentInsets)
+            is YearInMusicRecapCard.Summary ->
+                SummaryRecapCard(card, applySafeContentInsets)
         }
 
-    Surface(
-        modifier = modifier.clickable(enabled = canAdvance, onClick = onCardClick),
-        color = RecapBlack,
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(Brush.verticalGradient(gradient)),
-        ) {
-            RecapNoiseOverlay(modifier = Modifier.fillMaxSize())
-
-            when (card) {
-                is YearInMusicRecapCard.Empty -> {
-                    EmptyRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                    )
-                }
-
-                is YearInMusicRecapCard.Intro -> {
-                    IntroRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                    )
-                }
-
-                is YearInMusicRecapCard.Totals -> {
-                    TotalsRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                    )
-                }
-
-                is YearInMusicRecapCard.TopSong -> {
-                    TopSongRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                        onClick = onCardClick,
-                        onLongClick = { card.originalSong?.let(onTopSongLongClick) },
-                    )
-                }
-
-                is YearInMusicRecapCard.RankedArtists -> {
-                    RankedArtistsRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                        onArtistLongClick = onTopArtistLongClick,
-                    )
-                }
-
-                is YearInMusicRecapCard.RankedAlbums -> {
-                    RankedAlbumsRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                    )
-                }
-
-                is YearInMusicRecapCard.Summary -> {
-                    SummaryRecapCard(
-                        card = card,
-                        applySafeContentInsets = applySafeContentInsets,
-                    )
-                }
-            }
+        if (showProgress && pageCount > 1) {
+            ProgressSegments(
+                current = page,
+                count = pageCount,
+                onDark = false,
+                modifier =
+                    Modifier
+                        .align(Alignment.TopCenter)
+                        .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                        .padding(horizontal = 24.dp, vertical = 14.dp),
+            )
         }
     }
 }
+
+// ---------- 2026 Wrapped cards ----------
 
 @Composable
 private fun EmptyRecapCard(
     card: YearInMusicRecapCard.Empty,
     applySafeContentInsets: Boolean,
 ) {
-    RecapCardContent(
-        badge = stringResource(R.string.year_in_music_recap),
-        footer = joinByBullet(stringResource(R.string.app_name), card.year.toString()),
-        verticalArrangement = Arrangement.Center,
-        applySafeContentInsets = applySafeContentInsets,
-    ) {
-        IconBadge(
-            icon = R.drawable.stats,
-            background = RecapRed,
-            tint = RecapCream,
-            modifier = Modifier.size(78.dp),
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = stringResource(R.string.year_in_music_empty_title),
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Black,
-            color = RecapCream,
+    WrappedColumn(applySafeContentInsets, Arrangement.Center) {
+        Eyebrow(stringResource(R.string.year_in_music_eyebrow), WrappedOrange)
+        Spacer(Modifier.height(16.dp))
+        FitHeroText(
+            text = card.year.toString(),
+            baseSize = 120.sp,
+            color = WrappedCream,
             textAlign = TextAlign.Center,
         )
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = stringResource(R.string.year_in_music_empty_title),
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Black,
+            color = WrappedCream,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(10.dp))
         Text(
             text = stringResource(R.string.year_in_music_empty_subtitle, card.year),
-            style = MaterialTheme.typography.bodyLarge,
-            color = RecapCream.copy(alpha = 0.72f),
+            style = MaterialTheme.typography.bodyMedium,
+            color = WrappedCream.copy(alpha = 0.64f),
             textAlign = TextAlign.Center,
         )
     }
@@ -592,116 +647,60 @@ private fun IntroRecapCard(
     card: YearInMusicRecapCard.Intro,
     applySafeContentInsets: Boolean,
 ) {
-    Box(
+    Column(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.linearGradient(
-                        colors =
-                            listOf(
-                                Color(0xFF56C8F2),
-                                Color(0xFF77D77C),
-                                RecapPink,
-                                Color(0xFFB7B5FF),
-                            ),
-                    ),
-                ).then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
-                .padding(24.dp),
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .align(Alignment.TopEnd)
-                    .size(176.dp)
-                    .graphicsLayer {
-                        rotationZ = -18f
-                        translationX = 44f
-                        translationY = 30f
-                    }.clip(RoundedCornerShape(18.dp))
-                    .background(
-                        Brush.linearGradient(
-                            colors = listOf(Color(0xFFFFE569), RecapPink, Color(0xFFFF8A42)),
-                        ),
-                    ),
-        )
-
-        Row(
-            modifier =
-                Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(top = 72.dp),
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            repeat(11) { index ->
-                Box(
-                    modifier =
-                        Modifier
-                            .width(5.dp)
-                            .height((92 - index * 3).dp)
-                            .background(if (index % 2 == 0) RecapLime else RecapBlue.copy(alpha = 0.76f)),
-                )
+        Column {
+            Spacer(Modifier.height(28.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ArchiveTuneBrand(contentColor = WrappedCream)
+                Eyebrow(stringResource(R.string.year_in_music_eyebrow), WrappedCream.copy(alpha = 0.62f))
             }
-        }
-
-        ArchiveTuneBrand(
-            contentColor = Color.White,
-            modifier = Modifier.align(Alignment.TopStart),
-        )
-
-        Column(
-            modifier =
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(top = 84.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
+            Spacer(Modifier.height(36.dp))
+            FitHeroText(
                 text = card.year.toString(),
-                style = MaterialTheme.typography.heroNumber.copy(fontSize = 76.sp),
-                color = Color.White,
-                lineHeight = 70.sp,
+                baseSize = 132.sp,
+                color = WrappedOrange,
             )
-            Text(
-                text = stringResource(R.string.year_in_music_recap_word),
-                style = MaterialTheme.typography.heroNumber.copy(fontSize = 72.sp),
-                color = Color.White,
-                lineHeight = 66.sp,
+            FitHeroText(
+                text = stringResource(R.string.year_in_music_wrapped_word),
+                baseSize = 112.sp,
+                color = WrappedCream,
             )
         }
 
-        Column(
-            modifier = Modifier.align(Alignment.BottomStart),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Text(
-                text = stringResource(R.string.year_in_music_intro_hero),
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Black,
-                color = Color.White,
-                lineHeight = 30.sp,
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Eyebrow(stringResource(R.string.year_in_music_year_months), WrappedCream.copy(alpha = 0.62f))
+            Heatmap(monthlyPlayTime = card.monthlyPlayTime, rows = 4, cellHeight = 26.dp)
             Text(
                 text = stringResource(R.string.year_in_music_intro_details),
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White.copy(alpha = 0.82f),
-                lineHeight = 19.sp,
+                color = WrappedCream.copy(alpha = 0.72f),
             )
             Box(
                 modifier =
                     Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(999.dp))
-                        .background(RecapInk)
-                        .padding(vertical = 14.dp),
+                        .background(WrappedOrange)
+                        .padding(vertical = 16.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = stringResource(R.string.year_in_music_swipe_begin),
-                    style = MaterialTheme.typography.titleMedium,
+                    text = stringResource(R.string.year_in_music_swipe_begin).uppercase() + "  →",
+                    style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 1.5.sp),
                     fontWeight = FontWeight.Black,
-                    color = Color.White,
+                    color = WrappedCream,
                 )
             }
         }
@@ -713,50 +712,42 @@ private fun TotalsRecapCard(
     card: YearInMusicRecapCard.Totals,
     applySafeContentInsets: Boolean,
 ) {
-    RecapCardContent(
-        badge = stringResource(R.string.total_listening_time),
-        footer = stringResource(R.string.year_in_music_totals_title),
-        verticalArrangement = Arrangement.SpaceBetween,
-        applySafeContentInsets = applySafeContentInsets,
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(
-                text = stringResource(R.string.year_in_music_totals_title),
-                style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Black,
-                color = RecapCream,
-                lineHeight = 36.sp,
-            )
-            Text(
-                text = makeTimeString(card.totalListeningTime),
-                style = MaterialTheme.typography.heroNumber.copy(fontSize = 60.sp),
-                color = RecapYellow,
-                lineHeight = 56.sp,
-            )
-        }
-
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            RecapStatRow(
-                icon = R.drawable.play,
-                label = stringResource(R.string.year_in_music_plays_label),
-                value = card.totalSongsPlayed.toString(),
-                color = RecapCream,
-            )
-            card.topSong?.let {
-                RecapStatRow(
-                    icon = R.drawable.music_note,
-                    label = stringResource(R.string.year_in_music_top_track),
-                    value = it.title,
-                    color = RecapRed,
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                    .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Spacer(Modifier.height(28.dp))
+                Eyebrow(stringResource(R.string.year_in_music_personal_stats), WrappedYellow)
+                val minutes = formatListeningMinutes(card.totalListeningTime)
+                FitHeroText(
+                    text = minutes,
+                    baseSize = 124.sp,
+                    color = WrappedCream,
+                )
+                Eyebrow(stringResource(R.string.year_in_music_minutes_listened), WrappedOrange)
+                Text(
+                    text = makeTimeString(card.totalListeningTime),
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Light),
+                    color = WrappedCream.copy(alpha = 0.82f),
                 )
             }
-            card.topArtist?.let {
-                RecapStatRow(
-                    icon = R.drawable.artist,
-                    label = stringResource(R.string.top_artists),
-                    value = it.artist.name,
-                    color = RecapGreen,
+
+            Column {
+                HairlineRow(stringResource(R.string.year_in_music_plays_label), formatCount(card.totalSongsPlayed))
+                HairlineRow(
+                    stringResource(R.string.year_in_music_peak_hour),
+                    card.peakHour?.let { "%02d:00".format(it) } ?: "—",
                 )
+                card.topSong?.let { HairlineRow(stringResource(R.string.year_in_music_top_track), it.title) }
+                card.topArtist?.let { HairlineRow(stringResource(R.string.top_artists), it.artist.name) }
+                Spacer(Modifier.height(16.dp))
+                Heatmap(monthlyPlayTime = card.monthlyPlayTime, rows = 3, cellHeight = 18.dp)
             }
         }
     }
@@ -771,90 +762,98 @@ private fun TopSongRecapCard(
     onLongClick: () -> Unit,
 ) {
     val imageModel = rememberShareSafeImageRequest(card.song.thumbnailUrl)
+    val topTime = card.song.timeListened ?: 0L
+    val sharePercent =
+        if (card.totalListeningTime > 0) {
+            (topTime * 100L / card.totalListeningTime).coerceIn(0, 100)
+        } else {
+            0L
+        }
 
-    Box(
+    BoxWithConstraints(
         modifier =
             Modifier
                 .fillMaxSize()
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongClick,
-                ),
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier),
     ) {
+    // Artwork capped at 34% of card height so title + stats always fit.
+    val artSize = minOf(228.dp, maxHeight * 0.34f)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Spacer(Modifier.height(28.dp))
+            Eyebrow(stringResource(R.string.year_in_music_top_track), WrappedCream.copy(alpha = 0.75f))
+            Text(
+                text = card.song.title,
+                style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Black,
+                color = WrappedCream,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = card.originalSong?.artists?.joinToString(", ") { it.name }.orEmpty(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = WrappedCream.copy(alpha = 0.72f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
         AsyncImage(
             model = imageModel,
             contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier =
                 Modifier
-                    .fillMaxSize()
-                    .blur(18.dp),
+                    .size(artSize)
+                    .clip(RoundedCornerShape(24.dp))
+                    .border(1.dp, WrappedCream.copy(alpha = 0.35f), RoundedCornerShape(24.dp)),
         )
-        Box(
-            modifier =
-                Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors =
-                                listOf(
-                                    RecapBlack.copy(alpha = 0.28f),
-                                    RecapBlack.copy(alpha = 0.74f),
-                                    RecapBlack.copy(alpha = 0.96f),
-                                ),
-                        ),
-                    ),
-        )
-        RecapCardContent(
-            badge = "#1 ${stringResource(R.string.year_in_music_top_track)}",
-            footer = stringResource(R.string.year_in_music_top_pick),
-            verticalArrangement = Arrangement.SpaceBetween,
-            applySafeContentInsets = applySafeContentInsets,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                AsyncImage(
-                    model = imageModel,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier =
-                        Modifier
-                            .size(220.dp)
-                            .clip(RoundedCornerShape(26.dp))
-                            .border(
-                                width = 2.dp,
-                                color = RecapCream.copy(alpha = 0.82f),
-                                shape = RoundedCornerShape(26.dp),
-                            ),
+
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                ThinStat(
+                    value = formatCount(card.song.songCountListened.toLong()),
+                    label = stringResource(R.string.year_in_music_plays_label),
+                    modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = card.song.title,
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Black,
-                    color = RecapCream,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                    lineHeight = 36.sp,
+                ThinStat(
+                    value = makeTimeString(card.song.timeListened),
+                    label = stringResource(R.string.year_in_music_minutes_label),
+                    modifier = Modifier.weight(1f),
+                )
+                ThinStat(
+                    value = "$sharePercent%",
+                    label = stringResource(R.string.year_in_music_of_your_year),
+                    modifier = Modifier.weight(1f),
                 )
             }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RecapChip(
-                    icon = R.drawable.play,
-                    text =
-                        pluralStringResource(
-                            R.plurals.n_time,
-                            card.song.songCountListened,
-                            card.song.songCountListened,
-                        ),
-                    color = RecapRed,
-                )
-                RecapChip(
-                    icon = R.drawable.timer,
-                    text = makeTimeString(card.song.timeListened),
-                    color = RecapYellow,
+            Box(
+                modifier =
+                    Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(WrappedCream)
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = stringResource(R.string.year_in_music_top_pick),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = WrappedBlack,
                 )
             }
         }
+    }
     }
 }
 
@@ -865,46 +864,76 @@ private fun RankedArtistsRecapCard(
     applySafeContentInsets: Boolean,
     onArtistLongClick: (Artist) -> Unit,
 ) {
-    RecapCardContent(
-        badge = stringResource(R.string.top_artists),
-        footer = stringResource(R.string.year_in_music_ranked_artists),
-        verticalArrangement = Arrangement.SpaceBetween,
-        applySafeContentInsets = applySafeContentInsets,
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = stringResource(R.string.year_in_music_ranked_artists),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Black,
-                color = RecapCream,
-                lineHeight = 42.sp,
-            )
-            Text(
-                text =
-                    card.artists
-                        .firstOrNull()
-                        ?.artist
-                        ?.name
-                        .orEmpty(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = RecapRed,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(28.dp))
+            Eyebrow(stringResource(R.string.top_artists), WrappedOrange)
+            FitHeroText(
+                text = stringResource(R.string.year_in_music_ranked_artists).uppercase(),
+                baseSize = 54.sp,
+                color = WrappedCream,
             )
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
             card.artists.forEachIndexed { index, artist ->
-                RankedArtistRow(
-                    rank = index + 1,
-                    artist = artist,
+              Column {
+                Row(
                     modifier =
-                        Modifier.combinedClickable(
-                            onClick = {},
-                            onLongClick = { onArtistLongClick(artist) },
-                        ),
-                )
+                        Modifier
+                            .fillMaxWidth()
+                            .combinedClickable(onClick = {}, onLongClick = { onArtistLongClick(artist) })
+                            .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    // Reference 1 (left card): ghost numerals behind the value.
+                    Text(
+                        text = (index + 1).toString().padStart(2, '0'),
+                        style = MaterialTheme.typography.heroNumber.copy(fontSize = 40.sp, lineHeight = 40.sp),
+                        color = WrappedCream.copy(alpha = 0.22f),
+                    )
+                    AsyncImage(
+                        model = rememberShareSafeImageRequest(artist.artist.thumbnailUrl),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier =
+                            Modifier
+                                .size(44.dp)
+                                .clip(rememberThumbnailShape(ThumbnailShapeKind.ARTIST, 0f, artist.id)),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = artist.artist.name,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WrappedCream,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = pluralStringResource(R.plurals.n_time, artist.songCount, artist.songCount),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WrappedCream.copy(alpha = 0.55f),
+                        )
+                    }
+                    Text(
+                        text = makeTimeString(artist.timeListened?.toLong()),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Light),
+                        color = WrappedYellow,
+                    )
+                }
+                Hairline()
+              }
             }
         }
     }
@@ -915,41 +944,70 @@ private fun RankedAlbumsRecapCard(
     card: YearInMusicRecapCard.RankedAlbums,
     applySafeContentInsets: Boolean,
 ) {
-    RecapCardContent(
-        badge = stringResource(R.string.albums),
-        footer = stringResource(R.string.year_in_music_ranked_albums),
-        verticalArrangement = Arrangement.SpaceBetween,
-        applySafeContentInsets = applySafeContentInsets,
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(
-                text = stringResource(R.string.year_in_music_ranked_albums),
-                style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.Black,
-                color = RecapCream,
-                lineHeight = 42.sp,
-            )
-            Text(
-                text =
-                    card.albums
-                        .firstOrNull()
-                        ?.album
-                        ?.title
-                        .orEmpty(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = RecapYellow,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(28.dp))
+            Eyebrow(stringResource(R.string.albums), WrappedYellow)
+            FitHeroText(
+                text = stringResource(R.string.year_in_music_ranked_albums).uppercase(),
+                baseSize = 54.sp,
+                color = WrappedCream,
             )
         }
-
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
             card.albums.forEachIndexed { index, album ->
-                RankedAlbumRow(
-                    rank = index + 1,
-                    album = album,
-                )
+              Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = (index + 1).toString().padStart(2, '0'),
+                        style = MaterialTheme.typography.heroNumber.copy(fontSize = 40.sp, lineHeight = 40.sp),
+                        color = WrappedCream.copy(alpha = 0.22f),
+                    )
+                    AsyncImage(
+                        model = rememberShareSafeImageRequest(album.thumbnailUrl),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = album.album.title,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = WrappedCream,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = album.artists.take(2).joinToString(" / ") { it.name },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = WrappedCream.copy(alpha = 0.55f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = makeTimeString(album.timeListened),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Light),
+                        color = WrappedOrange,
+                    )
+                }
+                Hairline()
+              }
             }
         }
     }
@@ -964,191 +1022,434 @@ private fun SummaryRecapCard(
         modifier =
             Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors =
-                            listOf(
-                                Color(0xFF7BA9FF),
-                                Color(0xFFD7E7FF),
-                                Color(0xFFE9B4FF),
-                                Color(0xFFFF6F8F),
-                            ),
-                    ),
-                ).then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
-                .padding(horizontal = 20.dp, vertical = 18.dp),
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                .padding(start = 16.dp, end = 16.dp, top = if (applySafeContentInsets) 48.dp else 16.dp, bottom = if (applySafeContentInsets) 88.dp else 16.dp),
     ) {
-        SummaryGuideLine(modifier = Modifier.align(Alignment.TopCenter))
-        SummaryGuideLine(modifier = Modifier.align(Alignment.Center))
-
         Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(WrappedBlack.copy(alpha = 0.72f))
+                    .border(1.dp, WrappedCream.copy(alpha = 0.16f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 22.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "${card.year} ${stringResource(R.string.year_in_music_recap_word)}",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Black,
-                color = RecapInk,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Eyebrow(stringResource(R.string.year_in_music_personal_stats), WrappedYellow)
+                FitHeroText(
+                    text = "${card.year} ${stringResource(R.string.year_in_music_wrapped_word)}",
+                    baseSize = 44.sp,
+                    color = WrappedCream,
+                )
+                val minutes = formatListeningMinutes(card.totalListeningTime)
+                FitHeroText(
+                    text = minutes,
+                    baseSize = 104.sp,
+                    color = WrappedCream,
+                )
+                Eyebrow(stringResource(R.string.year_in_music_minutes_listened), WrappedOrange)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth()) {
+                ThinStat(formatCount(card.totalSongsPlayed), stringResource(R.string.year_in_music_plays_label), Modifier.weight(1f))
+                ThinStat(card.peakHour?.let { "%02d:00".format(it) } ?: "—", stringResource(R.string.year_in_music_peak_hour), Modifier.weight(1f))
+                ThinStat(card.topArtists.size.toString(), stringResource(R.string.top_artists), Modifier.weight(1f))
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                SummaryRankColumn(
-                    title = stringResource(R.string.top_artists),
-                    imageData = card.topArtists.firstOrNull()?.thumbnailUrl,
-                    names = card.topArtists.map { it.artist.name },
-                    circularImage = true,
-                    modifier = Modifier.weight(1f),
-                )
-                SummaryRankColumn(
-                    title = stringResource(R.string.top_songs),
-                    imageData = card.topSongs.firstOrNull()?.thumbnailUrl,
-                    names = card.topSongs.map { it.title },
-                    circularImage = false,
-                    modifier = Modifier.weight(1f),
-                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Eyebrow(stringResource(R.string.top_artists), WrappedOrange)
+                    card.topArtists.take(5).forEachIndexed { index, artist ->
+                        SummaryLine(index + 1, artist.artist.name)
+                    }
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Eyebrow(stringResource(R.string.top_songs), WrappedYellow)
+                    card.topSongs.take(5).forEachIndexed { index, song ->
+                        SummaryLine(index + 1, song.title)
+                    }
+                }
             }
 
-            Text(
-                text = stringResource(R.string.year_in_music_musical_passport).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Black,
-                color = RecapInk,
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Heatmap(monthlyPlayTime = card.monthlyPlayTime, rows = 3, cellHeight = 16.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ArchiveTuneBrand(contentColor = WrappedCream)
+                    Text(
+                        text = joinByBullet(
+                            stringResource(R.string.app_name),
+                            card.year.toString(),
+                        ).uppercase(),
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
+                        color = WrappedCream.copy(alpha = 0.55f),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------- Shared 2026 primitives ----------
+
+@Composable
+private fun WrappedColumn(
+    applySafeContentInsets: Boolean,
+    verticalArrangement: Arrangement.Vertical,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+                .padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = if (applySafeContentInsets) 88.dp else 20.dp),
+        verticalArrangement = verticalArrangement,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        content = content,
+    )
+}
+
+/**
+ * Giant hero numeral/title that scales down to fit the available width on any
+ * screen (Poppins is wide — fixed sp overflows on narrow phones). One linear
+ * measure pass: glyph widths scale ~linearly with font size for a single line.
+ */
+@Composable
+private fun FitHeroText(
+    text: String,
+    baseSize: TextUnit,
+    color: Color,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign = TextAlign.Start,
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val density = LocalDensity.current
+        val measurer = rememberTextMeasurer()
+        val baseStyle =
+            MaterialTheme.typography.heroNumber.copy(fontSize = baseSize, lineHeight = baseSize * 0.92f)
+        val measured =
+            remember(text, baseSize, baseStyle) {
+                measurer.measure(AnnotatedString(text), baseStyle, constraints = Constraints(), maxLines = 1)
+            }
+        val availablePx = with(density) { maxWidth.toPx() }
+        val scale =
+            if (measured.size.width > 0) (availablePx / measured.size.width).coerceIn(0.3f, 1f) else 1f
+        val fittedSize = baseSize * scale
+        Text(
+            text = text,
+            style = baseStyle.copy(fontSize = fittedSize, lineHeight = fittedSize * 0.92f),
+            color = color,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = textAlign,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+private data class WrappedBlob(
+    val color: Color,
+    val centerX: Float,
+    val centerY: Float,
+    val radius: Float,
+    val ampX: Float,
+    val ampY: Float,
+    val speed: Float,
+    val phase: Float,
+    val pulseSpeed: Float,
+    val pulsePhase: Float,
+    val alpha: Float,
+)
+
+/**
+ * Seeded blob set for a card. Colours come only from the user-supplied brand
+ * palette image: Primary #000000 base; blobs from Branding orange #E85002 and
+ * the branding gradient #C10801 / #F16001 / #D9C3AB, rotated per card type.
+ * Positions/speeds/phases are seeded by card id (stable, different per card).
+ */
+@Composable
+private fun rememberWrappedBlobs(card: YearInMusicRecapCard): List<WrappedBlob> {
+    val palette =
+        when (card) {
+            is YearInMusicRecapCard.Intro -> listOf(Color(0xFFE85002), Color(0xFFF16001), Color(0xFFD9C3AB))
+            is YearInMusicRecapCard.Totals -> listOf(Color(0xFFC10801), Color(0xFFE85002), Color(0xFFF16001))
+            is YearInMusicRecapCard.TopSong -> listOf(Color(0xFFF16001), Color(0xFFC10801), Color(0xFFD9C3AB))
+            is YearInMusicRecapCard.RankedArtists -> listOf(Color(0xFFE85002), Color(0xFFC10801), Color(0xFFF16001))
+            is YearInMusicRecapCard.RankedAlbums -> listOf(Color(0xFFC10801), Color(0xFFF16001), Color(0xFFE85002))
+            is YearInMusicRecapCard.Summary -> listOf(Color(0xFFE85002), Color(0xFFF16001), Color(0xFFC10801))
+            is YearInMusicRecapCard.Empty -> listOf(Color(0xFFF16001), Color(0xFFE85002), Color(0xFFD9C3AB))
+        }
+    return remember(card.id) {
+        val random = Random(card.id.hashCode().toLong())
+        // Distant: small blooms anchored near edges/corners, clear of centre copy.
+        val anchors =
+            listOf(
+                0.88f to 0.04f,
+                0.06f to 0.32f,
+                0.94f to 0.64f,
+                0.10f to 0.92f,
+                0.52f to -0.04f,
             )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                PassportStamp(
-                    label = stringResource(R.string.top_artists),
-                    imageData = card.topArtists.firstOrNull()?.thumbnailUrl,
-                    count = card.topArtists.size,
-                )
-                PassportStamp(
-                    label = stringResource(R.string.top_songs),
-                    imageData = card.topSongs.firstOrNull()?.thumbnailUrl,
-                    count = card.topSongs.size,
-                )
-                PassportStamp(
-                    label = stringResource(R.string.albums),
-                    imageData = card.topAlbums.firstOrNull()?.thumbnailUrl,
-                    count = card.topAlbums.size,
-                )
-            }
-
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.year_in_music_minutes_label).uppercase(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Black,
-                    color = RecapInk,
-                )
-                Text(
-                    text = formatListeningMinutes(card.totalListeningTime),
-                    style = MaterialTheme.typography.heroNumber.copy(fontSize = 44.sp),
-                    color = RecapInk,
-                    lineHeight = 40.sp,
-                )
-                Text(
-                    text = stringResource(R.string.year_in_music_minutes_unit).uppercase(),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Black,
-                    color = RecapInk,
-                )
-            }
-
-            ArchiveTuneBrand(
-                contentColor = RecapInk,
-                modifier = Modifier.align(Alignment.Start),
+        anchors.mapIndexed { index, anchor ->
+            WrappedBlob(
+                color = palette[index % palette.size],
+                centerX = (anchor.first + random.nextFloatRange(-0.05f, 0.05f)).coerceIn(0.0f, 1.0f),
+                centerY = (anchor.second + random.nextFloatRange(-0.04f, 0.04f)).coerceIn(0.0f, 1.0f),
+                radius = random.nextFloatRange(0.18f, 0.34f),
+                ampX = random.nextFloatRange(0.03f, 0.07f),
+                ampY = random.nextFloatRange(0.02f, 0.045f),
+                speed = random.nextFloatRange(0.8f, 1.9f),
+                phase = random.nextFloatRange(0f, 6.2832f),
+                pulseSpeed = random.nextFloatRange(0.6f, 1.6f),
+                pulsePhase = random.nextFloatRange(0f, 6.2832f),
+                alpha = random.nextFloatRange(0.35f, 0.62f),
             )
         }
     }
 }
 
+/**
+ * Onboarding-style living glow (soft light blooms + bottom scrim) with a
+ * different palette per card and per-card randomised drift (positions are
+ * jittered anchors, speeds/phases from a seed of the card id — stable across
+ * recomposition, different on every screen). Static phase when [animate] is
+ * false (share capture), matching the onboarding startup-cover trick.
+ */
 @Composable
-private fun SummaryRankColumn(
-    title: String,
-    imageData: Any?,
-    names: List<String>,
-    circularImage: Boolean,
+private fun WrappedAmbientBackground(
+    card: YearInMusicRecapCard,
+    previousCard: YearInMusicRecapCard?,
+    blend: Float,
+    time: Float,
+    animate: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val imageModel = rememberShareSafeImageRequest(imageData)
-    val imageShape =
-        if (circularImage) {
-            rememberThumbnailShape(ThumbnailShapeKind.ARTIST, 0f, title)
-        } else {
-            rememberThumbnailShape(ThumbnailShapeKind.SONG, 14f, title)
+    val currentBlobs = rememberWrappedBlobs(card)
+    val previousBlobs = previousCard?.let { rememberWrappedBlobs(it) }
+    val morphing = previousBlobs != null && previousCard?.id != card.id && blend < 1f
+    fun blendedFloat(from: Float, to: Float): Float = from + (to - from) * blend
+    val drawBlobs =
+        currentBlobs.indices.map { index ->
+            val current = currentBlobs[index]
+            val previous = if (morphing) previousBlobs?.getOrNull(index) else null
+            if (previous == null) {
+                current
+            } else {
+                WrappedBlob(
+                    color = lerp(previous.color, current.color, blend),
+                    centerX = blendedFloat(previous.centerX, current.centerX),
+                    centerY = blendedFloat(previous.centerY, current.centerY),
+                    radius = blendedFloat(previous.radius, current.radius),
+                    ampX = blendedFloat(previous.ampX, current.ampX),
+                    ampY = blendedFloat(previous.ampY, current.ampY),
+                    speed = blendedFloat(previous.speed, current.speed),
+                    phase = blendedFloat(previous.phase, current.phase),
+                    pulseSpeed = blendedFloat(previous.pulseSpeed, current.pulseSpeed),
+                    pulsePhase = blendedFloat(previous.pulsePhase, current.pulsePhase),
+                    alpha = blendedFloat(previous.alpha, current.alpha),
+                )
+            }
         }
 
+    // Stationary stage background: base is a dark tint of the lead brand
+    // colour, lerped from the previous card while morphing so the screen
+    // itself never moves — only blobs and content transition.
+    val currentLead = currentBlobs.first().color
+    val previousLead = previousBlobs?.firstOrNull()?.color
+    val lead = if (morphing && previousLead != null) lerp(previousLead, currentLead, blend) else currentLead
+    val tintedBase =
+        Color(
+            red = lead.red * 0.16f,
+            green = lead.green * 0.16f,
+            blue = lead.blue * 0.16f,
+            alpha = 1f,
+        )
+    val drawTime = if (animate) time else 2.1f
+
+    Canvas(modifier = modifier.fillMaxSize()) {
+        drawRect(tintedBase)
+        val maxDim = maxOf(size.width, size.height)
+        drawBlobs.forEach { blob ->
+            val center =
+                Offset(
+                    (blob.centerX + sin(drawTime * blob.speed + blob.phase) * blob.ampX) * size.width,
+                    (blob.centerY + cos(drawTime * blob.speed + blob.phase) * blob.ampY) * size.height,
+                )
+            val pulse = 0.92f + 0.08f * sin(drawTime * blob.pulseSpeed + blob.pulsePhase)
+            val radius = blob.radius * maxDim * (1f + 0.07f * sin(drawTime * blob.pulseSpeed + blob.pulsePhase))
+            val a = blob.alpha * pulse
+            drawCircle(
+                brush =
+                    Brush.radialGradient(
+                        0f to blob.color.copy(alpha = a),
+                        0.55f to blob.color.copy(alpha = a * 0.55f),
+                        1f to Color.Transparent,
+                        center = center,
+                        radius = radius,
+                    ),
+                radius = radius,
+                center = center,
+            )
+        }
+        // Darken the bottom so body copy stays legible over the glow.
+        drawRect(
+            brush =
+                Brush.verticalGradient(
+                    0.55f to Color.Transparent,
+                    1f to Color.Black.copy(alpha = 0.45f),
+                ),
+        )
+    }
+}
+
+private fun Random.nextFloatRange(from: Float, until: Float): Float = from + nextFloat() * (until - from)
+
+@Composable
+private fun Eyebrow(
+    text: String,
+    color: Color,
+) {
+    Text(
+        text = text.uppercase(),
+        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp),
+        fontWeight = FontWeight.Bold,
+        color = color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun Hairline() {
+    Box(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(1.dp)
+                .background(WrappedCream.copy(alpha = 0.14f)),
+    )
+}
+
+@Composable
+private fun HairlineRow(
+    label: String,
+    value: String,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label.uppercase(),
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.5.sp),
+                color = WrappedCream.copy(alpha = 0.62f),
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Light),
+                color = WrappedCream,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.End,
+                modifier = Modifier.weight(1f, fill = false).padding(start = 16.dp),
+            )
+        }
+        Hairline()
+    }
+}
+
+@Composable
+private fun ThinStat(
+    value: String,
+    label: String,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Box(contentAlignment = Alignment.BottomStart) {
-            AsyncImage(
-                model = imageModel,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier =
-                    Modifier
-                        .size(118.dp)
-                        .clip(imageShape)
-                        .background(Color.White.copy(alpha = 0.42f))
-                        .border(
-                            width = 2.dp,
-                            color = Color.White.copy(alpha = 0.72f),
-                            shape = imageShape,
-                        ),
-            )
-            Text(
-                text = title,
-                modifier =
-                    Modifier
-                        .graphicsLayer { rotationZ = -4f }
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(RecapLime)
-                        .padding(horizontal = 7.dp, vertical = 2.dp),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Black,
-                color = RecapInk,
-                lineHeight = 18.sp,
-            )
-        }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Light),
+            color = WrappedCream,
+            maxLines = 1,
+        )
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 1.sp),
+            color = WrappedCream.copy(alpha = 0.62f),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
 
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            names.take(5).forEachIndexed { index, name ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = (index + 1).toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Black,
-                        color = RecapInk,
-                    )
-                    Text(
-                        text = name,
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = RecapInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+@Composable
+private fun SummaryLine(
+    rank: Int,
+    name: String,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = rank.toString(),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Black,
+            color = WrappedOrange,
+        )
+        Text(
+            text = name,
+            style = MaterialTheme.typography.labelLarge,
+            fontWeight = FontWeight.SemiBold,
+            color = WrappedCream,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Pixel heatmap (reference 1, centre card): 12 month columns × [rows], ramp by listening share. */
+@Composable
+private fun Heatmap(
+    monthlyPlayTime: List<Long>,
+    rows: Int,
+    cellHeight: androidx.compose.ui.unit.Dp,
+) {
+    val levels =
+        remember(monthlyPlayTime) {
+            val max = monthlyPlayTime.maxOrNull() ?: 0L
+            monthlyPlayTime.map { value ->
+                if (max <= 0L || value <= 0L) 0 else (1 + value * 4 / max).toInt().coerceIn(1, 5)
+            }
+        }
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        for (row in 0 until rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                levels.forEachIndexed { month, level ->
+                    // Stair-stepped blocks: a cell lights when the month's level reaches its row,
+                    // with a checker offset so columns read as irregular pixel blocks, not bars.
+                    val threshold = rows - row
+                    val lit = level >= threshold || (level == threshold - 1 && (month + row) % 2 == 0)
+                    Box(
+                        modifier =
+                            Modifier
+                                .weight(1f)
+                                .height(cellHeight)
+                                .background(if (lit) HeatRamp[level.coerceIn(0, HeatRamp.lastIndex)] else WrappedInkSoft),
                     )
                 }
             }
@@ -1157,79 +1458,27 @@ private fun SummaryRankColumn(
 }
 
 @Composable
-private fun PassportStamp(
-    label: String,
-    imageData: Any?,
+private fun ProgressSegments(
+    current: Int,
     count: Int,
+    onDark: Boolean,
+    modifier: Modifier = Modifier,
 ) {
-    val imageModel = rememberShareSafeImageRequest(imageData)
-
-    Column(
-        modifier = Modifier.width(92.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text(
-            text = label,
-            modifier =
-                Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color.White.copy(alpha = 0.72f))
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Black,
-            color = RecapInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        AsyncImage(
-            model = imageModel,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier =
-                Modifier
-                    .size(width = 82.dp, height = 62.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(Color.White.copy(alpha = 0.5f))
-                    .border(
-                        width = 2.dp,
-                        brush =
-                            Brush.horizontalGradient(
-                                colors = listOf(Color.White, RecapLime, Color.White),
-                            ),
-                        shape = RoundedCornerShape(10.dp),
-                    ),
-        )
-        Text(
-            text = count.toString(),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Black,
-            color = RecapInk,
-        )
-    }
-}
-
-@Composable
-private fun SummaryGuideLine(modifier: Modifier = Modifier) {
+    val active = if (onDark) WrappedBlack else WrappedCream
+    val inactive = if (onDark) WrappedBlack.copy(alpha = 0.28f) else WrappedCream.copy(alpha = 0.28f)
     Row(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Box(
-            modifier =
-                Modifier
-                    .width(64.dp)
-                    .height(2.dp)
-                    .background(RecapInk.copy(alpha = 0.42f)),
-        )
-        Box(
-            modifier =
-                Modifier
-                    .width(64.dp)
-                    .height(2.dp)
-                    .background(RecapInk.copy(alpha = 0.42f)),
-        )
+        repeat(count) { index ->
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .height(3.dp)
+                        .background(if (index == current) active else inactive),
+            )
+        }
     }
 }
 
@@ -1250,373 +1499,9 @@ private fun ArchiveTuneBrand(
         )
         Text(
             text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 1.sp),
             fontWeight = FontWeight.Black,
             color = contentColor,
-        )
-    }
-}
-
-private fun formatListeningMinutes(duration: Long): String {
-    val minutes = (duration / 60_000L).coerceAtLeast(if (duration > 0L) 1L else 0L)
-    return NumberFormat.getIntegerInstance().format(minutes)
-}
-
-@Composable
-private fun RecapCardContent(
-    badge: String,
-    footer: String,
-    verticalArrangement: Arrangement.Vertical,
-    applySafeContentInsets: Boolean,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    Column(
-        modifier =
-            Modifier
-                .fillMaxSize()
-                .then(if (applySafeContentInsets) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
-                .padding(24.dp),
-        verticalArrangement = verticalArrangement,
-    ) {
-        RecapBadge(text = badge)
-        content()
-        Text(
-            text = footer,
-            style = MaterialTheme.typography.labelMedium,
-            color = RecapCream.copy(alpha = 0.58f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun HeroMetricTile(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier =
-            modifier
-                .clip(RoundedCornerShape(RecapTokens.SectionRadius))
-                .background(RecapCream.copy(alpha = 0.13f))
-                .border(
-                    width = 1.dp,
-                    color = RecapCream.copy(alpha = 0.14f),
-                    shape = RoundedCornerShape(RecapTokens.SectionRadius),
-                ).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = RecapCream.copy(alpha = 0.66f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Black,
-            color = RecapCream,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun RankedArtistRow(
-    rank: Int,
-    artist: Artist,
-    modifier: Modifier = Modifier,
-) {
-    val imageModel = rememberShareSafeImageRequest(artist.artist.thumbnailUrl)
-
-    RankedRowContainer(modifier = modifier) {
-        RankNumber(rank = rank, color = RecapRed)
-        AsyncImage(
-            model = imageModel,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier =
-                Modifier
-                    .size(46.dp)
-                    .clip(rememberThumbnailShape(ThumbnailShapeKind.ARTIST, 0f, artist.id)),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = artist.artist.name,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = RecapCream,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = makeTimeString(artist.timeListened?.toLong()),
-                style = MaterialTheme.typography.labelSmall,
-                color = RecapCream.copy(alpha = 0.58f),
-                maxLines = 1,
-            )
-        }
-        Text(
-            text = pluralStringResource(R.plurals.n_time, artist.songCount, artist.songCount),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = RecapRed,
-        )
-    }
-}
-
-@Composable
-private fun RankedAlbumRow(
-    rank: Int,
-    album: Album,
-) {
-    val imageModel = rememberShareSafeImageRequest(album.thumbnailUrl)
-    val artistNames =
-        remember(album.artists) {
-            album.artists.take(2).joinToString(" / ") { it.name }
-        }
-
-    RankedRowContainer {
-        RankNumber(rank = rank, color = RecapYellow)
-        AsyncImage(
-            model = imageModel,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier =
-                Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(12.dp)),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = album.album.title,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = RecapCream,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = artistNames.ifBlank { makeTimeString(album.timeListened) },
-                style = MaterialTheme.typography.labelSmall,
-                color = RecapCream.copy(alpha = 0.58f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = makeTimeString(album.timeListened),
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.Bold,
-            color = RecapYellow,
-        )
-    }
-}
-
-@Composable
-private fun RankedRowContainer(
-    modifier: Modifier = Modifier,
-    content: @Composable RowScope.() -> Unit,
-) {
-    Row(
-        modifier =
-            modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(RecapTokens.ItemRadius))
-                .background(RecapSurfaceHigh.copy(alpha = 0.82f))
-                .border(
-                    width = 1.dp,
-                    color = RecapCream.copy(alpha = 0.08f),
-                    shape = RoundedCornerShape(RecapTokens.ItemRadius),
-                ).padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        content = content,
-    )
-}
-
-@Composable
-private fun RankNumber(
-    rank: Int,
-    color: Color,
-) {
-    Box(
-        modifier =
-            Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(color.copy(alpha = 0.18f)),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = rank.toString(),
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.Black,
-            color = color,
-        )
-    }
-}
-
-@Composable
-private fun SummaryHighlightRow(
-    icon: Int,
-    label: String,
-    value: String,
-    color: Color,
-) {
-    RecapStatRow(
-        icon = icon,
-        label = label,
-        value = value,
-        color = color,
-    )
-}
-
-@Composable
-private fun RecapStatRow(
-    icon: Int,
-    label: String,
-    value: String,
-    color: Color,
-) {
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(RecapTokens.SectionRadius))
-                .background(RecapSurfaceHigh.copy(alpha = 0.72f))
-                .padding(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        IconBadge(
-            icon = icon,
-            background = color.copy(alpha = 0.18f),
-            tint = color,
-            modifier = Modifier.size(46.dp),
-        )
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = RecapCream.copy(alpha = 0.58f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = RecapCream,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-@Composable
-private fun RecapChip(
-    icon: Int,
-    text: String,
-    color: Color,
-) {
-    Row(
-        modifier =
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(color.copy(alpha = 0.2f))
-                .border(
-                    width = 1.dp,
-                    color = color.copy(alpha = 0.34f),
-                    shape = RoundedCornerShape(999.dp),
-                ).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = color,
-            modifier = Modifier.size(16.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Bold,
-            color = RecapCream,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun RecapBadge(text: String) {
-    Row(
-        modifier =
-            Modifier
-                .clip(RoundedCornerShape(999.dp))
-                .background(RecapCream.copy(alpha = 0.14f))
-                .border(
-                    width = 1.dp,
-                    color = RecapCream.copy(alpha = 0.16f),
-                    shape = RoundedCornerShape(999.dp),
-                ).padding(horizontal = 12.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier =
-                Modifier
-                    .size(8.dp)
-                    .clip(CircleShape)
-                    .background(RecapRed),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.Black,
-            color = RecapCream,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}
-
-@Composable
-private fun IconBadge(
-    icon: Int,
-    background: Color,
-    tint: Color,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier =
-            modifier
-                .clip(CircleShape)
-                .background(background),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(24.dp),
         )
     }
 }
@@ -1626,41 +1511,9 @@ private fun RecapBackdrop(
     enabled: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    Box(
-        modifier =
-            modifier.background(
-                Brush.radialGradient(
-                    colors =
-                        if (enabled) {
-                            listOf(
-                                RecapRed.copy(alpha = 0.38f),
-                                RecapPurple.copy(alpha = 0.22f),
-                                RecapBlack,
-                            )
-                        } else {
-                            listOf(RecapBlack, RecapBlack)
-                        },
-                    radius = 1200f,
-                ),
-            ),
-    )
-}
-
-@Composable
-private fun RecapNoiseOverlay(modifier: Modifier = Modifier) {
-    Box(
-        modifier =
-            modifier.background(
-                Brush.linearGradient(
-                    colors =
-                        listOf(
-                            Color.White.copy(alpha = 0.05f),
-                            Color.Transparent,
-                            Color.Black.copy(alpha = 0.18f),
-                        ),
-                ),
-            ),
-    )
+    // Solid only: a coloured backdrop peeks through during pager overscroll /
+    // swipe and bleeds the previous screen's colour onto the next.
+    Box(modifier = modifier.background(WrappedBlack))
 }
 
 @Composable
@@ -1672,8 +1525,8 @@ private fun RecapShareButton(
     ExtendedFloatingActionButton(
         onClick = onClick,
         modifier = modifier,
-        containerColor = RecapRed,
-        contentColor = RecapCream,
+        containerColor = WrappedOrange,
+        contentColor = WrappedCream,
         shape = MaterialTheme.shapes.large,
         icon = {
             AnimatedContent(
@@ -1684,7 +1537,7 @@ private fun RecapShareButton(
                 if (generating) {
                     CircularWavyProgressIndicator(
                         modifier = Modifier.size(22.dp),
-                        color = RecapCream,
+                        color = WrappedCream,
                     )
                 } else {
                     Icon(
@@ -1703,6 +1556,13 @@ private fun RecapShareButton(
     )
 }
 
+private fun formatListeningMinutes(duration: Long): String {
+    val minutes = (duration / 60_000L).coerceAtLeast(if (duration > 0L) 1L else 0L)
+    return NumberFormat.getIntegerInstance().format(minutes)
+}
+
+private fun formatCount(value: Long): String = NumberFormat.getIntegerInstance().format(value)
+
 @Composable
 private fun rememberShareSafeImageRequest(data: Any?): Any? {
     val context = LocalContext.current
@@ -1710,8 +1570,8 @@ private fun rememberShareSafeImageRequest(data: Any?): Any? {
         data?.let {
             ImageRequest
                 .Builder(context)
-                .data(it)
                 .allowHardware(false)
+                .data(it)
                 .build()
         }
     }
@@ -1752,6 +1612,7 @@ private sealed interface YearInMusicRecapCard {
         val year: Int,
         val totalListeningTime: Long,
         val totalSongsPlayed: Long,
+        val monthlyPlayTime: List<Long>,
         override val label: String,
     ) : YearInMusicRecapCard {
         override val id: String = "intro_$year"
@@ -1760,6 +1621,8 @@ private sealed interface YearInMusicRecapCard {
     data class Totals(
         val totalListeningTime: Long,
         val totalSongsPlayed: Long,
+        val monthlyPlayTime: List<Long>,
+        val peakHour: Int?,
         val topSong: SongWithStats?,
         val topArtist: Artist?,
         override val label: String,
@@ -1770,6 +1633,7 @@ private sealed interface YearInMusicRecapCard {
     data class TopSong(
         val song: SongWithStats,
         val originalSong: Song?,
+        val totalListeningTime: Long,
         override val label: String,
     ) : YearInMusicRecapCard {
         override val id: String = "top_song_${song.id}"
@@ -1793,6 +1657,8 @@ private sealed interface YearInMusicRecapCard {
         val year: Int,
         val totalListeningTime: Long,
         val totalSongsPlayed: Long,
+        val monthlyPlayTime: List<Long>,
+        val peakHour: Int?,
         val topSongs: List<SongWithStats>,
         val topArtists: List<Artist>,
         val topAlbums: List<Album>,

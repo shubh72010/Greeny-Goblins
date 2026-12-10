@@ -1499,6 +1499,21 @@ interface DatabaseDao {
 
     @Query(
         """
+        SELECT CAST(strftime('%m', datetime(timestamp / 1000, 'unixepoch', 'localtime')) AS INTEGER) - 1 AS slot,
+               SUM(playTime) AS timeListened
+        FROM event
+        WHERE timestamp > :fromTimestamp AND timestamp <= :toTimestamp
+        GROUP BY slot
+        ORDER BY slot
+        """,
+    )
+    fun listeningByMonth(
+        fromTimestamp: Long,
+        toTimestamp: Long,
+    ): Flow<List<ListeningBySlot>>
+
+    @Query(
+        """
         SELECT COUNT(1) AS totalPlayCount,
                COALESCE(SUM(playTime), 0) AS totalTimeListened
         FROM event

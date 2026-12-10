@@ -522,6 +522,13 @@
     <string name="year_in_music_plays_label">Total plays</string>
     <string name="year_in_music_top_pick">Top pick</string>
     <string name="year_in_music_current_card">Share card</string>
+    <string name="year_in_music_wrapped_word">WRAPPED</string>
+    <string name="year_in_music_eyebrow">Your year in sound</string>
+    <string name="year_in_music_personal_stats">PERSONAL STATISTICS</string>
+    <string name="year_in_music_minutes_listened">MINUTES LISTENED</string>
+    <string name="year_in_music_peak_hour">Peak hour</string>
+    <string name="year_in_music_year_months">Your year, month by month</string>
+    <string name="year_in_music_of_your_year">of your year</string>
     <string name="stats_favourite_artist">Your Favourite Artist</string>
     <string name="stats_favourite_song">Your Favourite Song</string>
     <string name="stats_total_time_listened">Total Time Listened</string>

@@ -121,22 +121,48 @@ class YearInMusicViewModel
                     )
                 }.stateIn(viewModelScope, SharingStarted.Lazily, ListeningTotals(0, 0L))
 
+        private val monthlyPlayTime =
+            selectedYear
+                .flatMapLatest { year ->
+                    database.listeningByMonth(
+                        fromTimestamp = getYearStartTimestamp(year),
+                        toTimestamp = getYearEndTimestamp(year),
+                    )
+                }.map { slots -> wrappedMonthlyPlayTime(slots) }
+                .stateIn(viewModelScope, SharingStarted.Lazily, List(12) { 0L })
+
+        private val peakHour =
+            selectedYear
+                .flatMapLatest { year ->
+                    database.listeningByHour(
+                        fromTimestamp = getYearStartTimestamp(year),
+                        toTimestamp = getYearEndTimestamp(year),
+                    )
+                }.map { slots -> slots.maxByOrNull { it.timeListened }?.slot }
+                .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
         private val recapData =
             combine(
-                topSongsStats,
-                topSongs,
-                topArtists,
-                topAlbums,
-                listeningTotals,
-            ) { songStats, songs, artists, albums, totals ->
-                YearInMusicRecapData(
-                    topSongsStats = songStats,
-                    topSongs = songs,
-                    topArtists = artists,
-                    topAlbums = albums,
-                    totalListeningTime = totals.totalTimeListened,
-                    totalSongsPlayed = totals.totalPlayCount.toLong(),
-                )
+                combine(
+                    topSongsStats,
+                    topSongs,
+                    topArtists,
+                    topAlbums,
+                    listeningTotals,
+                ) { songStats, songs, artists, albums, totals ->
+                    YearInMusicRecapData(
+                        topSongsStats = songStats,
+                        topSongs = songs,
+                        topArtists = artists,
+                        topAlbums = albums,
+                        totalListeningTime = totals.totalTimeListened,
+                        totalSongsPlayed = totals.totalPlayCount.toLong(),
+                    )
+                },
+                monthlyPlayTime,
+                peakHour,
+            ) { recap, months, peak ->
+                recap.copy(monthlyPlayTime = months, peakHour = peak)
             }
 
         val uiState: StateFlow<YearInMusicUiState> =
@@ -154,6 +180,8 @@ class YearInMusicViewModel
                     topAlbums = data.topAlbums,
                     totalListeningTime = data.totalListeningTime,
                     totalSongsPlayed = data.totalSongsPlayed,
+                    monthlyPlayTime = data.monthlyPlayTime,
+                    peakHour = data.peakHour,
                 )
             }.stateIn(
                 scope = viewModelScope,
@@ -222,7 +250,13 @@ private data class YearInMusicRecapData(
     val topSongs: List<Song>,
     val topArtists: List<Artist>,
     val topAlbums: List<Album>,
+    val monthlyPlayTime: List<Long> = List(12) { 0L },
+    val peakHour: Int? = null,
 )
+
+/** 12 month buckets (index 0 = January) from `%m`-1 slot rows. Pure — unit-tested. */
+internal fun wrappedMonthlyPlayTime(slots: List<moe.rukamori.archivetune.db.entities.ListeningBySlot>): List<Long> =
+    List(12) { month -> slots.firstOrNull { it.slot == month }?.timeListened ?: 0L }
 
 sealed interface YearInMusicUiState {
     val selectedYear: Int
@@ -238,6 +272,8 @@ sealed interface YearInMusicUiState {
         val topSongs: List<Song> = emptyList(),
         val topArtists: List<Artist> = emptyList(),
         val topAlbums: List<Album> = emptyList(),
+        val monthlyPlayTime: List<Long> = List(12) { 0L },
+        val peakHour: Int? = null,
     ) : YearInMusicUiState {
         val hasData: Boolean
             get() = topSongsStats.isNotEmpty() || topArtists.isNotEmpty() || topAlbums.isNotEmpty()
