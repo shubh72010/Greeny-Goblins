@@ -266,6 +266,7 @@ import moe.rukamori.archivetune.playback.queues.YouTubeQueue
 import moe.rukamori.archivetune.playback.queues.filterBlockedTitles
 import moe.rukamori.archivetune.playback.queues.filterExplicit
 import moe.rukamori.archivetune.playback.queues.filterVideo
+import moe.rukamori.archivetune.playback.queues.prioritizeCachedInFirstUpcoming
 import moe.rukamori.archivetune.smartskip.PlaySessionRecorder
 import moe.rukamori.archivetune.smartskip.SkipLearning
 import moe.rukamori.archivetune.playback.haptic.HapticVisualizer
@@ -4446,6 +4447,100 @@ class MusicService :
                                 .filterBlockedTitles(hideBlockedTitles)
                                 .filterVideo(hideVideo)
                         }
+                    // Cache-first window for YouTube radio queues (not explicit playlists):
+                    // pull cached songs from beyond the first 15 upcoming into that window.
+                    // shortcut: cache.keys also matches partly-cached songs; upgrade by verifying spans vs DB contentLength.
+                    if (queue is YouTubeQueue && !queue.shouldExpandToFullQueueWhenAutoLoadMoreDisabled()) {
+                        val (cachedIds, cachedFillItems) =
+                            withContext(Dispatchers.IO) {
+                                val ids =
+                                    runCatching { playerCache.keys + downloadCache.keys }
+                                        .getOrDefault(emptySet())
+                                        .map(String::trim)
+                                        .filter(String::isNotBlank)
+                                        .toSet()
+                                // The fetched YT page rarely holds 15 cached songs, so also offer
+                                // the cached library itself: same-artist first, then most-played.
+                                val fill =
+                                    if (ids.isEmpty()) {
+                                        emptyList()
+                                    } else {
+                                        val seedId =
+                                            initialStatus.items
+                                                .getOrNull(initialStatus.mediaItemIndex)
+                                                ?.mediaId
+                                                ?.trim()
+                                                .orEmpty()
+                                        val seedArtists =
+                                            runCatching { database.getSongById(seedId) }
+                                                .getOrNull()
+                                                ?.artists
+                                                ?.map { it.name.lowercase() }
+                                                ?.toSet()
+                                                .orEmpty()
+                                        val songs =
+                                            buildList {
+                                                for (chunk in ids.chunked(900)) {
+                                                    addAll(
+                                                        runCatching { database.getSongsByIds(chunk.toList()) }
+                                                            .getOrDefault(emptyList()),
+                                                    )
+                                                }
+                                            }.sortedByDescending { it.song.totalPlayTime }
+                                        val sameArtistIds =
+                                            songs
+                                                .filter { song ->
+                                                    song.artists.any { it.name.lowercase() in seedArtists }
+                                                }.mapTo(HashSet()) { it.id }
+                                        (songs.filter { it.id in sameArtistIds } +
+                                            songs.filter { it.id !in sameArtistIds })
+                                            .map { it.toMediaItem() }
+                                            .filterExplicit(hideExplicit)
+                                            .filterBlockedTitles(hideBlockedTitles)
+                                            .filterVideo(hideVideo)
+                                    }
+                                ids to fill
+                            }
+                        if (cachedIds.isNotEmpty()) {
+                            val upcomingIds =
+                                initialStatus.items
+                                    .drop(initialStatus.mediaItemIndex.coerceIn(initialStatus.items.indices) + 1)
+                                    .map { it.mediaId }
+                            initialStatus =
+                                initialStatus.copy(
+                                    items =
+                                        initialStatus.items.prioritizeCachedInFirstUpcoming(
+                                            currentIndex = initialStatus.mediaItemIndex,
+                                            cachedIds = cachedIds,
+                                            fillItems = cachedFillItems,
+                                            idOf = { it.mediaId },
+                                        ),
+                                )
+                            Timber
+                                .tag(TAG)
+                                .d(
+                                    "CachedQueueWindow: items=%d idx=%d cachedIds=%d cachedInWin15=%d cachedBeyond=%d first15After=%s",
+                                    initialStatus.items.size,
+                                    initialStatus.mediaItemIndex,
+                                    cachedIds.size,
+                                    upcomingIds.take(15).count { it.trim() in cachedIds },
+                                    upcomingIds.drop(15).count { it.trim() in cachedIds },
+                                    initialStatus.items
+                                        .drop(initialStatus.mediaItemIndex.coerceIn(initialStatus.items.indices) + 1)
+                                        .take(15)
+                                        .joinToString(",") { it.mediaId },
+                                )
+                        }
+                    } else {
+                        Timber
+                            .tag(TAG)
+                            .d(
+                                "CachedQueueWindow: skipped queue=%s items=%d idx=%d",
+                                queue.javaClass.simpleName,
+                                initialStatus.items.size,
+                                initialStatus.mediaItemIndex,
+                            )
+                    }
                     if (!autoLoadMoreEnabled && queue.shouldExpandToFullQueueWhenAutoLoadMoreDisabled() && queue.hasNextPage()) {
                         val expandedItems = initialStatus.items.toMutableList()
                         var pagesLoaded = 0
