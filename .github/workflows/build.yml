@@ -496,7 +496,7 @@ jobs:
           RELEASE_HR=$(numfmt --to=iec-i --suffix=B "$RELEASE_SIZE" 2>/dev/null || echo "${RELEASE_SIZE} bytes")
           DEBUG_HR=$(numfmt --to=iec-i --suffix=B "$DEBUG_SIZE" 2>/dev/null || echo "${DEBUG_SIZE} bytes")
           # Changelog: commits since previous tag (v13.8.0-style list)
-          PREV_TAG=$(git describe --tags --abbrev=0 HEAD 2>/dev/null || echo "")
+          PREV_TAG=$(git describe --tags --abbrev=0 --exclude='debug-latest' HEAD 2>/dev/null || echo "")
           if [ -n "$PREV_TAG" ]; then
             CHANGELOG=$(git log "$PREV_TAG"..HEAD --pretty=format:"- %s" --no-merges | head -n 100)
           else
