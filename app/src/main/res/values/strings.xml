@@ -577,6 +577,8 @@
     <string name="device_mute_recovery_volume">Increase volume from 0</string>
     <string name="device_mute_recovery_volume_disabled">Disabled</string>
     <string name="device_volume_zero_playback_paused">Playback paused because device volume is 0. Raise volume to resume.</string>
+    <string name="auto_consensus">Auto consensus (experimental)</string>
+    <string name="auto_consensus_desc">When no fully cached songs are upcoming, compare recommendations for the current and next songs and play the most commonly recommended one next. Uses extra network requests.</string>
     <string name="auto_skip_next_on_error">Auto skip to next song when error occurs</string>
     <string name="auto_skip_next_on_error_desc">Ensure your continuous playback experience</string>
     <string name="stop_music_on_task_clear">Stop music on task clear</string>

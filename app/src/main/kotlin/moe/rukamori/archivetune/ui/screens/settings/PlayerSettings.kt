@@ -39,6 +39,7 @@ import moe.rukamori.archivetune.constants.AudioNormalizationKey
 import moe.rukamori.archivetune.constants.AudioOffload
 import moe.rukamori.archivetune.constants.AudioQuality
 import moe.rukamori.archivetune.constants.AudioQualityKey
+import moe.rukamori.archivetune.constants.AutoConsensusKey
 import moe.rukamori.archivetune.constants.AutoDownloadOnLikeKey
 import moe.rukamori.archivetune.constants.AutoSkipNextOnErrorKey
 import moe.rukamori.archivetune.constants.AutoStartOnBluetoothAllowedDevicesKey
@@ -219,6 +220,11 @@ fun PlayerSettings(navController: NavController, highlight: String? = null) {
     val (autoSkipNextOnError, onAutoSkipNextOnErrorChange) =
         rememberPreference(
             AutoSkipNextOnErrorKey,
+            defaultValue = false,
+        )
+    val (autoConsensus, onAutoConsensusChange) =
+        rememberPreference(
+            AutoConsensusKey,
             defaultValue = false,
         )
     val (pauseOnDeviceMute, onPauseOnDeviceMuteChange) =
@@ -971,6 +977,17 @@ fun PlayerSettings(navController: NavController, highlight: String? = null) {
                         icon = { Icon(painterResource(R.drawable.download), null) },
                         checked = autoDownloadOnLike,
                         onCheckedChange = onAutoDownloadOnLikeChange,
+                    )
+                }
+
+                item {
+                    SwitchPreference(
+                        title = { Text(stringResource(R.string.auto_consensus)) },
+                        highlightKey = "auto_consensus",
+                        description = stringResource(R.string.auto_consensus_desc),
+                        icon = { Icon(painterResource(R.drawable.all_inclusive), null) },
+                        checked = autoConsensus,
+                        onCheckedChange = onAutoConsensusChange,
                     )
                 }
 

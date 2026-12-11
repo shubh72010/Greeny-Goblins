@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
@@ -34,6 +37,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,6 +51,7 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -60,8 +65,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +79,7 @@ import androidx.media3.common.Player
 import androidx.navigation.NavController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.LocalPlayerAwareWindowInsets
 import moe.rukamori.archivetune.LocalPlayerConnection
 import moe.rukamori.archivetune.R
@@ -245,7 +253,181 @@ fun DebugSettings(navController: NavController, highlight: String? = null) {
                 }
             }
 
+            AnimatedVisibility(
+                visible = BuildConfig.DEBUG && playerConnection != null,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    AutoConsensusDebugSection(playerConnection = playerConnection)
+                }
+            }
+
             Spacer(modifier = Modifier.height(SettingsDimensions.ScreenBottomPadding))
+            }
+        }
+    }
+}
+
+@Composable
+private fun AutoConsensusDebugSection(playerConnection: moe.rukamori.archivetune.playback.PlayerConnection?) {
+    if (playerConnection == null) return
+    val report by playerConnection.service.autoConsensusDebugReport.collectAsStateWithLifecycle()
+    val snapshot by playerConnection.service.autoConsensusDebugSnapshot.collectAsStateWithLifecycle()
+    val clipboard = LocalClipboardManager.current
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(1500)
+            copied = false
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Auto consensus — last run (debug)",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = {
+                        clipboard.setText(AnnotatedString(report))
+                        copied = true
+                    },
+                    enabled = report.isNotEmpty(),
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.copy),
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (copied) "Copied" else "Copy")
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+
+            val snap = snapshot
+            if (snap == null) {
+                Text(
+                    text =
+                        report.ifEmpty {
+                            "No run yet. Enable Auto consensus in Player settings, then start a radio queue."
+                        },
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else {
+                Text(
+                    text = "${snap.outcome} · fully=${snap.fully} partial=${snap.partial} uncached=${snap.uncached}",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (snap.voters.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                        Column(modifier = Modifier.width(110.dp)) {
+                            Text(
+                                text = "Voter",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.height(24.dp).padding(4.dp),
+                            )
+                            snap.voters.forEach { voter ->
+                                Text(
+                                    text = voter.seedTitle.ifEmpty { voter.seedId },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.height(54.dp).padding(4.dp),
+                                )
+                            }
+                        }
+                        (0..9).forEach { rank ->
+                            Column(modifier = Modifier.width(78.dp)) {
+                                Text(
+                                    text = "#${rank + 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.height(24.dp).padding(4.dp),
+                                )
+                                snap.voters.forEach { voter ->
+                                    val rec = voter.recs.getOrNull(rank)
+                                    Box(
+                                        modifier =
+                                            Modifier
+                                                .height(54.dp)
+                                                .fillMaxWidth()
+                                                .padding(2.dp)
+                                                .background(
+                                                    if (rec != null && rec.id == snap.winnerId) {
+                                                        MaterialTheme.colorScheme.primaryContainer
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surfaceContainer
+                                                    },
+                                                    RoundedCornerShape(8.dp),
+                                                ).padding(4.dp),
+                                    ) {
+                                        if (rec != null) {
+                                            Text(
+                                                text = if (rec.votes > 1) "${rec.title}\n×${rec.votes}" else rec.title,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text =
+                        when {
+                            snap.winnerId != null ->
+                                "Winner: ${snap.winnerTitle} (${snap.winnerId}) votes=${snap.votes} " +
+                                    "rankSum=${snap.rankSum} histogram=${snap.histogram} " +
+                                    "playsAt=${snap.playsAt} promotedFrom=${snap.promotedFrom}"
+                            snap.outcome == "TIMEOUT" -> "Winner: none (timeout)"
+                            else -> "Winner: none (needs >=2 distinct lists)"
+                        },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (report.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    HorizontalDivider()
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Raw report",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    SelectionContainer {
+                        Text(
+                            text = report,
+                            fontFamily = FontFamily.Monospace,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
             }
         }
     }

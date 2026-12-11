@@ -164,3 +164,88 @@ fun <T> List<T>.prioritizeCachedInFirstUpcoming(
 
     return head + cachedInWindow + pulled + fill + deferred + remainingBeyond
 }
+
+data class AutoConsensusRec(
+    val rank: Int,
+    val id: String,
+    val title: String,
+    val votes: Int,
+)
+
+data class AutoConsensusVoter(
+    val seedId: String,
+    val seedTitle: String,
+    val recs: List<AutoConsensusRec>,
+)
+
+/** Debug-only snapshot of the last auto-consensus run, for the debug table UI. */
+data class AutoConsensusSnapshot(
+    val outcome: String,
+    val fully: Int,
+    val partial: Int,
+    val uncached: Int,
+    val voters: List<AutoConsensusVoter> = emptyList(),
+    val winnerId: String? = null,
+    val winnerTitle: String = "",
+    val votes: Int = 0,
+    val rankSum: Int = 0,
+    val histogram: Map<Int, Int> = emptyMap(),
+    val promotedFrom: Int = -1,
+    val playsAt: Int = -1,
+)
+
+data class ConsensusWin<T>(
+    val item: T,
+    val votes: Int,
+    val rankSum: Int,
+    val voteHistogram: Map<Int, Int>,
+)
+
+/**
+ * Consensus pick across recommendation lists (autoplay for the current song
+ * plus autoplay for the next few upcoming songs). A candidate scores one
+ * vote per distinct list containing it (best rank kept per list); the winner
+ * needs at least 2 votes, tie-broken by lowest rank-sum, then earliest
+ * appearance. Ids in [excludedIds] (the voter seeds and the played head)
+ * never win. Returns null when nothing reaches the threshold.
+ */
+fun <T> consensusWinner(
+    lists: List<List<T>>,
+    excludedIds: Set<String>,
+    idOf: (T) -> String,
+): ConsensusWin<T>? {
+    val excluded = excludedIds.mapTo(HashSet()) { it.trim() }
+
+    class Score(
+        var votes: Int = 0,
+        var rankSum: Int = 0,
+        var firstSeen: Int = 0,
+        var item: T? = null,
+    )
+
+    val scores = LinkedHashMap<String, Score>()
+    var order = 0
+    for (list in lists) {
+        val seenInList = HashSet<String>()
+        list.forEachIndexed { rank, item ->
+            val id = idOf(item).trim()
+            if (id.isEmpty() || id in excluded || !seenInList.add(id)) return@forEachIndexed
+            val score = scores.getOrPut(id) { Score(firstSeen = order++, item = item) }
+            score.votes++
+            score.rankSum += rank
+        }
+    }
+    val winner =
+        scores.values.filter { it.votes >= 2 }.maxWithOrNull(
+            compareBy<Score> { it.votes }
+                .thenByDescending { it.rankSum }
+                .thenByDescending { it.firstSeen },
+        ) ?: return null
+    @Suppress("UNCHECKED_CAST")
+    return ConsensusWin(
+        item = winner.item as T,
+        votes = winner.votes,
+        rankSum = winner.rankSum,
+        voteHistogram = scores.values.groupingBy { it.votes }.eachCount().toSortedMap(),
+    )
+}

@@ -101,7 +101,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -124,6 +126,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import moe.rukamori.archivetune.BuildConfig
 import moe.rukamori.archivetune.MainActivity
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.cast.CastMediaItemResolver
@@ -145,6 +149,7 @@ import moe.rukamori.archivetune.constants.HyprMixRecordingEnabledKey
 import moe.rukamori.archivetune.constants.AudioQuality
 import moe.rukamori.archivetune.constants.AudioQualityKey
 import moe.rukamori.archivetune.constants.AutoDownloadOnLikeKey
+import moe.rukamori.archivetune.constants.AutoConsensusKey
 import moe.rukamori.archivetune.constants.AutoLoadMoreKey
 import moe.rukamori.archivetune.constants.AutoSkipNextOnErrorKey
 import moe.rukamori.archivetune.constants.AutoStartOnBluetoothAllowedDevicesKey
@@ -266,6 +271,10 @@ import moe.rukamori.archivetune.playback.queues.YouTubeQueue
 import moe.rukamori.archivetune.playback.queues.filterBlockedTitles
 import moe.rukamori.archivetune.playback.queues.filterExplicit
 import moe.rukamori.archivetune.playback.queues.filterVideo
+import moe.rukamori.archivetune.playback.queues.AutoConsensusRec
+import moe.rukamori.archivetune.playback.queues.AutoConsensusSnapshot
+import moe.rukamori.archivetune.playback.queues.AutoConsensusVoter
+import moe.rukamori.archivetune.playback.queues.consensusWinner
 import moe.rukamori.archivetune.playback.queues.prioritizeCachedInFirstUpcoming
 import moe.rukamori.archivetune.smartskip.PlaySessionRecorder
 import moe.rukamori.archivetune.smartskip.SkipLearning
@@ -573,6 +582,8 @@ class MusicService :
     val currentMediaMetadata = MutableStateFlow<moe.rukamori.archivetune.models.MediaMetadata?>(null)
     val queueRestoreCompleted = MutableStateFlow(false)
     val infiniteQueueLoading = MutableStateFlow(false)
+    val autoConsensusDebugReport = MutableStateFlow("")
+    val autoConsensusDebugSnapshot = MutableStateFlow<AutoConsensusSnapshot?>(null)
     private val playerInitialized = MutableStateFlow(false)
     private val currentSong =
         currentMediaMetadata
@@ -4439,6 +4450,7 @@ class MusicService :
                     val hideVideo = dataStore.get(HideVideoKey, false)
                     val hideBlockedTitles = dataStore.get(HideBlockedTitlesKey, false)
                     val autoLoadMoreEnabled = dataStore.get(AutoLoadMoreKey, true)
+                    val autoConsensusEnabled = dataStore.get(AutoConsensusKey, false)
                     var initialStatus =
                         withContext(Dispatchers.IO) {
                             queue
@@ -4529,6 +4541,16 @@ class MusicService :
                                         .drop(initialStatus.mediaItemIndex.coerceIn(initialStatus.items.indices) + 1)
                                         .take(15)
                                         .joinToString(",") { it.mediaId },
+                                )
+                        }
+                        if (autoConsensusEnabled && playGeneration == playQueueGeneration) {
+                            initialStatus =
+                                applyAutoConsensus(
+                                    initialStatus,
+                                    cachedIds,
+                                    hideExplicit,
+                                    hideBlockedTitles,
+                                    hideVideo,
                                 )
                         }
                     } else {
@@ -4850,6 +4872,268 @@ class MusicService :
                     }
                 }
             }
+    }
+
+    /**
+     * Auto-consensus (experimental, pref-gated): fetch autoplay for the next
+     * 4 upcoming songs (the current song's list is [Queue.Status.items]
+     * itself), score candidates by distinct recommending lists, and
+     * promote/insert the winner to play after the last *fully* cached song
+     * in the first 15 upcoming (immediately next when none is fully cached;
+     * after the 16th song when the whole window is fully cached). Partly
+     * cached tracks (spans present, coverage unverified) do not count as
+     * fully cached for that placement. Any failure preserves the queue.
+     */
+    private suspend fun applyAutoConsensus(
+        status: Queue.Status,
+        cachedIds: Set<String>,
+        hideExplicit: Boolean,
+        hideBlockedTitles: Boolean,
+        hideVideo: Boolean,
+    ): Queue.Status {
+        if (status.items.isEmpty()) return status
+        val currentIndex = status.mediaItemIndex.coerceIn(status.items.indices)
+        val trimmedIds = status.items.map { it.mediaId.trim() }
+        val windowIds = trimmedIds.drop(currentIndex + 1).take(15)
+        if (windowIds.isEmpty()) return status
+
+        val debugEnabled = BuildConfig.DEBUG
+
+        fun publishDebugReport(text: String) {
+            if (debugEnabled) autoConsensusDebugReport.value = text
+        }
+
+        fun publishSnapshot(snapshot: AutoConsensusSnapshot) {
+            if (debugEnabled) autoConsensusDebugSnapshot.value = snapshot
+        }
+
+        fun voterReportLines(listsWithSeeds: List<Pair<String, List<MediaItem>>>): String =
+            buildString {
+                listsWithSeeds.forEachIndexed { voter, (seedId, recs) ->
+                    appendLine("Voter $voter seed=$seedId (${recs.size} recs)")
+                    recs.forEachIndexed { rank, item ->
+                        appendLine("  $rank. ${item.mediaId.trim()} | ${item.mediaMetadata.title?.toString().orEmpty()}")
+                    }
+                }
+            }
+
+        val fullyCachedIds =
+            withContext(Dispatchers.IO) {
+                val distinctIds = windowIds.distinct()
+                val lengths = HashMap<String, Long>()
+                runCatching { database.getSongsByIds(distinctIds) }.getOrNull()?.forEach { song ->
+                    song.format?.contentLength?.takeIf { it > 0L }?.let { lengths[song.song.id.trim()] = it }
+                }
+                distinctIds.filterTo(HashSet()) { id ->
+                    val length =
+                        lengths[id] ?: contentLengthCache[id]
+                            ?: runCatching {
+                                downloadCache
+                                    .getContentMetadata(id)
+                                    .get(ContentMetadata.KEY_CONTENT_LENGTH, -1L)
+                            }.getOrNull()
+                            ?: runCatching {
+                                playerCache
+                                    .getContentMetadata(id)
+                                    .get(ContentMetadata.KEY_CONTENT_LENGTH, -1L)
+                            }.getOrNull()
+                    length != null &&
+                        length > 0L &&
+                        (downloadCache.isCached(id, 0L, length) || playerCache.isCached(id, 0L, length))
+                }
+            }
+        val fully = windowIds.count { it in fullyCachedIds }
+        val partial = windowIds.count { it in cachedIds && it !in fullyCachedIds }
+        val uncached = windowIds.size - fully - partial
+        // The winner plays after the last fully cached song in the window
+        // (after the 16th song when all 15 upcoming are fully cached), or
+        // immediately next when the window has no fully cached song.
+        var insertAt =
+            windowIds.indices
+                .lastOrNull { windowIds[it] in fullyCachedIds }
+                ?.let { currentIndex + 2 + it }
+                ?: (currentIndex + 1)
+
+        val seedIds = trimmedIds.subList(currentIndex, minOf(currentIndex + 5, trimmedIds.size))
+        val voterIds =
+            seedIds.filter { it.isNotBlank() && !it.isLocalMediaId() && !SubsonicId.isSubsonic(it) }
+        if (voterIds.size < 2) return status
+
+        val fetchedPairs =
+            withTimeoutOrNull(AUTO_CONSENSUS_TIMEOUT_MS) {
+                coroutineScope {
+                    voterIds
+                        .drop(1)
+                        .map { seedId ->
+                            async(Dispatchers.IO) {
+                                val recs =
+                                    try {
+                                        YouTube
+                                            .next(WatchEndpoint(videoId = seedId), followAutomixPreview = true)
+                                            .getOrNull()
+                                            ?.items
+                                            ?.map { it.toMediaItem() }
+                                            ?.filterExplicit(hideExplicit)
+                                            ?.filterBlockedTitles(hideBlockedTitles)
+                                            ?.filterVideo(hideVideo)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        null
+                                    }
+                                recs?.let { seedId to it }
+                            }
+                        }.awaitAll()
+                        .filterNotNull()
+                }
+            }
+        if (fetchedPairs == null) {
+            Timber
+                .tag(TAG)
+                .w(
+                    "AutoConsensus: timeout after %dms fully=%d partial=%d uncached=%d; queue unchanged",
+                    AUTO_CONSENSUS_TIMEOUT_MS,
+                    fully,
+                    partial,
+                    uncached,
+                )
+            publishSnapshot(AutoConsensusSnapshot(outcome = "TIMEOUT", fully = fully, partial = partial, uncached = uncached))
+            publishDebugReport(
+                "AutoConsensus TIMEOUT after ${AUTO_CONSENSUS_TIMEOUT_MS}ms\n" +
+                    "fully=$fully partial=$partial uncached=$uncached seeds=$voterIds\n" +
+                    "Winner: none (queue unchanged)",
+            )
+            return status
+        }
+
+        val listsWithSeeds = listOf(trimmedIds[currentIndex] to status.items) + fetchedPairs
+        val lists = listsWithSeeds.map { it.second }
+        if (debugEnabled) {
+            listsWithSeeds.forEachIndexed { voter, (seedId, recs) ->
+                recs.forEachIndexed { rank, item ->
+                    Timber
+                        .tag(TAG)
+                        .d(
+                            "AutoConsensus voter=%d seed=%s rank=%d id=%s title=%s",
+                            voter,
+                            seedId,
+                            rank,
+                            item.mediaId.trim(),
+                            item.mediaMetadata.title?.toString().orEmpty(),
+                        )
+                }
+            }
+        }
+        // Exclude the played head/current and all five voter seeds explicitly.
+        val excludedIds = trimmedIds.take(minOf(currentIndex + 5, trimmedIds.size)).toHashSet()
+        val votesById =
+            lists
+                .map { list ->
+                    list.map { it.mediaId.trim() }.filter { it.isNotBlank() && it !in excludedIds }.distinct()
+                }.flatten()
+                .groupingBy { it }
+                .eachCount()
+
+        fun snapshotVoters(): List<AutoConsensusVoter> =
+            listsWithSeeds.map { (seedId, recs) ->
+                AutoConsensusVoter(
+                    seedId = seedId,
+                    seedTitle =
+                        status.items
+                            .firstOrNull { it.mediaId.trim() == seedId }
+                            ?.mediaMetadata
+                            ?.title
+                            ?.toString()
+                            .orEmpty(),
+                    recs =
+                        recs.mapIndexed { rank, item ->
+                            val id = item.mediaId.trim()
+                            AutoConsensusRec(
+                                rank = rank,
+                                id = id,
+                                title = item.mediaMetadata.title?.toString().orEmpty(),
+                                votes = votesById[id] ?: 0,
+                            )
+                        },
+                )
+            }
+
+        val win = consensusWinner(lists, excludedIds) { it.mediaId }
+        if (win == null) {
+            Timber
+                .tag(TAG)
+                .d(
+                    "AutoConsensus: miss fully=%d partial=%d uncached=%d lists=%d",
+                    fully,
+                    partial,
+                    uncached,
+                    lists.size,
+                )
+            publishSnapshot(
+                AutoConsensusSnapshot(
+                    outcome = "MISS",
+                    fully = fully,
+                    partial = partial,
+                    uncached = uncached,
+                    voters = snapshotVoters(),
+                ),
+            )
+            publishDebugReport(
+                "AutoConsensus MISS\nfully=$fully partial=$partial uncached=$uncached lists=${lists.size}\n" +
+                    voterReportLines(listsWithSeeds) +
+                    "Winner: none (needs >=2 distinct lists)",
+            )
+            return status
+        }
+
+        val winnerId = win.item.mediaId.trim()
+        val items = status.items.toMutableList()
+        val existingIndex = items.indexOfFirst { it.mediaId.trim() == winnerId }
+        if (existingIndex > currentIndex) {
+            items.removeAt(existingIndex)
+            if (existingIndex < insertAt) insertAt--
+        }
+        val playsAt = insertAt.coerceIn(0, items.size)
+        items.add(playsAt, win.item)
+        Timber
+            .tag(TAG)
+            .d(
+                "AutoConsensus: hit winner=%s votes=%d rankSum=%d histogram=%s fully=%d partial=%d uncached=%d lists=%d promotedFrom=%d playsAt=%d",
+                winnerId,
+                win.votes,
+                win.rankSum,
+                win.voteHistogram,
+                fully,
+                partial,
+                uncached,
+                lists.size,
+                existingIndex,
+                playsAt,
+            )
+        publishSnapshot(
+            AutoConsensusSnapshot(
+                outcome = "HIT",
+                fully = fully,
+                partial = partial,
+                uncached = uncached,
+                voters = snapshotVoters(),
+                winnerId = winnerId,
+                winnerTitle = win.item.mediaMetadata.title?.toString().orEmpty(),
+                votes = win.votes,
+                rankSum = win.rankSum,
+                histogram = win.voteHistogram,
+                promotedFrom = existingIndex,
+                playsAt = playsAt,
+            ),
+        )
+        publishDebugReport(
+            "AutoConsensus HIT\nfully=$fully partial=$partial uncached=$uncached lists=${lists.size}\n" +
+                voterReportLines(listsWithSeeds) +
+                "Winner: $winnerId | ${win.item.mediaMetadata.title?.toString().orEmpty()}\n" +
+                "votes=${win.votes} rankSum=${win.rankSum} histogram=${win.voteHistogram} " +
+                "${if (existingIndex > currentIndex) "promotedFrom=$existingIndex" else "inserted (not in queue)"} playsAt=$playsAt",
+        )
+        return status.copy(items = items)
     }
 
     private fun cancelInfiniteQueueBootstrap() {
@@ -9935,6 +10219,7 @@ class MusicService :
         private const val AUDIO_EFFECT_INITIALIZATION_MAX_ATTEMPTS = 4
         private const val AUDIO_EFFECT_INITIALIZATION_RETRY_DELAY_MS = 250L
         private const val INFINITE_QUEUE_MAX_BOOTSTRAP_PAGES = 3
+        private const val AUTO_CONSENSUS_TIMEOUT_MS = 10_000L
         private const val DISCORD_SYNC_TAG = "DiscordSync"
         private const val DISCORD_HOLD_TIMEOUT_MS = 7_000L
         const val CHANNEL_ID = "music_channel_01"
