@@ -31,13 +31,12 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.BrowseType
 import moe.rukamori.archivetune.data.model.MoodGenre
 import moe.rukamori.archivetune.data.model.MoodGenreSection
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.model.UiState
-import moe.rukamori.archivetune.playback.playSongs
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.screens.MOOD_CARD_ASPECT
 import moe.rukamori.archivetune.ui.tv.components.TvChromeScrollEffect
@@ -57,7 +56,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun TvExploreScreen(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
     modifier: Modifier = Modifier,
@@ -73,7 +72,8 @@ fun TvExploreScreen(
             modifier = modifier,
         )
     } else {
-        BackHandler { viewModel.closeMoodGenre() }
+        val hasDetail by viewModel.detailStack.collectAsState()
+        BackHandler(enabled = hasDetail.isEmpty()) { viewModel.closeMoodGenre() }
         TvMoodPage(
             mood = mood,
             viewModel = viewModel,
@@ -135,7 +135,7 @@ private fun TvMoodGrid(
 private fun TvMoodPage(
     mood: MoodGenre,
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
     modifier: Modifier = Modifier,

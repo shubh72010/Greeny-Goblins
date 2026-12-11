@@ -45,7 +45,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.LikeState
 import moe.rukamori.archivetune.data.YtMusicRepository
 import moe.rukamori.archivetune.data.model.BrowseType
@@ -53,10 +53,7 @@ import moe.rukamori.archivetune.data.model.LikeStatus
 import moe.rukamori.archivetune.data.model.PlaylistPrivacy
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.settings.AppSettings
-import moe.rukamori.archivetune.playback.SleepTimer
-import moe.rukamori.archivetune.playback.beginRadioQueue
-import moe.rukamori.archivetune.playback.commitRadioQueue
-import moe.rukamori.archivetune.playback.playSongs
+import moe.rukamori.archivetune.playback.TvSleepTimer
 import moe.rukamori.archivetune.playback.toMediaItem
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
@@ -79,7 +76,7 @@ import kotlinx.coroutines.launch
 fun TvSongMenu(
     song: Song,
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -111,7 +108,7 @@ fun TvSongActionMenuDialog(
     song: Song,
     isLiked: Boolean,
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     onToggleLike: () -> Unit,
     onOpenAlbum: ((String) -> Unit)? = null,
     onOpenArtist: ((String) -> Unit)? = null,
@@ -119,8 +116,8 @@ fun TvSongActionMenuDialog(
 ) {
     val scope = rememberCoroutineScope()
     var sheet by remember { mutableStateOf(SongSheet.Actions) }
-    val sleepDeadline by SleepTimer.deadline.collectAsState()
-    val sleepAfterTrack by SleepTimer.afterTrack.collectAsState()
+    val sleepDeadline by TvSleepTimer.deadline.collectAsState()
+    val sleepAfterTrack by TvSleepTimer.afterTrack.collectAsState()
     val nerdStats by AppSettings.showNerdStats.collectAsState()
 
     when (sheet) {
@@ -261,7 +258,7 @@ private enum class SongSheet { Actions, Playlist, Sleep, Equalizer }
  * it, with the song itself first. If it's already the one playing, it keeps
  * playing and only the rest of the queue is replaced.
  */
-private suspend fun MediaController.startStation(song: Song) {
+private suspend fun TvPlayerBridge.startStation(song: Song) {
     val related = YtMusicRepository.radio(song.videoId).getOrNull()
         ?.filterNot { it.videoId == song.videoId }
         ?: return
@@ -366,8 +363,8 @@ fun TvAddToPlaylistDialog(
 /** Stop playback after a while, or at the end of this song. */
 @Composable
 fun TvSleepTimerDialog(onDismiss: () -> Unit) {
-    val deadline by SleepTimer.deadline.collectAsState()
-    val afterTrack by SleepTimer.afterTrack.collectAsState()
+    val deadline by TvSleepTimer.deadline.collectAsState()
+    val afterTrack by TvSleepTimer.afterTrack.collectAsState()
     val active = deadline != null || afterTrack
 
     TvDialog(title = "Sleep Timer", message = "Stop playing music after", onDismissRequest = onDismiss) {
@@ -377,7 +374,7 @@ fun TvSleepTimerDialog(onDismiss: () -> Unit) {
                     title = "$minutes Minutes",
                     modifier = if (index == 0) Modifier.tvInitialFocus() else Modifier,
                     onClick = {
-                        SleepTimer.start(minutes)
+                        TvSleepTimer.start(minutes)
                         onDismiss()
                     },
                 )
@@ -386,7 +383,7 @@ fun TvSleepTimerDialog(onDismiss: () -> Unit) {
                 title = "End of Current Song",
                 trailingIcon = if (afterTrack) Icons.Rounded.Check else null,
                 onClick = {
-                    SleepTimer.startAfterTrack()
+                    TvSleepTimer.startAfterTrack()
                     onDismiss()
                 },
             )
@@ -395,7 +392,7 @@ fun TvSleepTimerDialog(onDismiss: () -> Unit) {
                     title = "Turn Off Timer",
                     destructive = true,
                     onClick = {
-                        SleepTimer.cancel()
+                        TvSleepTimer.cancel()
                         onDismiss()
                     },
                 )

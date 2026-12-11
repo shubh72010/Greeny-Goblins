@@ -352,9 +352,9 @@ val TvMinecraft = FontFamily.Default
 // 10-foot TV typography scale
 // ─────────────────────────────────────────────────────────────────────────────
 
-fun createTvTypography(palette: TvColorPalette): Typography = Typography(
+fun createTvTypography(palette: TvColorPalette, fontFamily: FontFamily = TvSFProDisplay): Typography = Typography(
     displayLarge = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W800,
         fontSize = 37.sp,
         lineHeight = 44.sp,
@@ -362,7 +362,7 @@ fun createTvTypography(palette: TvColorPalette): Typography = Typography(
         color = palette.textPrimary,
     ),
     displayMedium = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W800,
         fontSize = 31.sp,
         lineHeight = 37.sp,
@@ -370,7 +370,7 @@ fun createTvTypography(palette: TvColorPalette): Typography = Typography(
         color = palette.textPrimary,
     ),
     displaySmall = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W700,
         fontSize = 24.sp,
         lineHeight = 31.sp,
@@ -378,84 +378,84 @@ fun createTvTypography(palette: TvColorPalette): Typography = Typography(
         color = palette.textPrimary,
     ),
     headlineLarge = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W700,
         fontSize = 20.sp,
         lineHeight = 27.sp,
         color = palette.textPrimary,
     ),
     headlineMedium = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W700,
         fontSize = 17.sp,
         lineHeight = 24.sp,
         color = palette.textPrimary,
     ),
     headlineSmall = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 15.sp,
         lineHeight = 20.sp,
         color = palette.textPrimary,
     ),
     titleLarge = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 15.sp,
         lineHeight = 20.sp,
         color = palette.textPrimary,
     ),
     titleMedium = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 14.sp,
         lineHeight = 19.sp,
         color = palette.textPrimary,
     ),
     titleSmall = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W500,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         color = palette.textSecondary,
     ),
     bodyLarge = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W400,
         fontSize = 14.sp,
         lineHeight = 20.sp,
         color = palette.textPrimary,
     ),
     bodyMedium = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W400,
         fontSize = 12.sp,
         lineHeight = 17.sp,
         color = palette.textSecondary,
     ),
     bodySmall = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W400,
         fontSize = 11.sp,
         lineHeight = 14.sp,
         color = palette.textMuted,
     ),
     labelLarge = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 13.sp,
         lineHeight = 17.sp,
         color = palette.textPrimary,
     ),
     labelMedium = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 11.sp,
         lineHeight = 15.sp,
         color = palette.textSecondary,
     ),
     labelSmall = TextStyle(
-        fontFamily = TvSFProDisplay,
+        fontFamily = fontFamily,
         fontWeight = FontWeight.W600,
         fontSize = 11.sp,
         lineHeight = 14.sp,
@@ -534,9 +534,16 @@ val LocalTvFontFamily = compositionLocalOf { TvSFProDisplay }
 fun BitChordTvTheme(
     content: @Composable () -> Unit,
 ) {
-    // shortcut: theme selection fixed to dark default; wire to our settings later
-    val tvThemeId = "dark"
-    val tvUiScale = 1f
+    val tvThemeId by TvSettings.tvTheme.collectAsState()
+    val tvUiScale by TvSettings.tvUiScale.collectAsState()
+    val tvFontId by TvSettings.tvFontFamily.collectAsState()
+    val fontFamily = remember(tvFontId) {
+        when (tvFontId.lowercase()) {
+            "google_sans", "google" -> TvGoogleSans
+            "minecraft", "default", "system" -> TvMinecraft
+            else -> TvSFProDisplay
+        }
+    }
 
     val palette = when (tvThemeId.lowercase()) {
         "pure_black", "oled", "pure_black_oled" -> TvOledPalette
@@ -560,8 +567,8 @@ fun BitChordTvTheme(
         border = palette.borderSubtle,
     )
 
-    val typography = remember(palette) {
-        createTvTypography(palette)
+    val typography = remember(palette, fontFamily) {
+        createTvTypography(palette, fontFamily)
     }
 
     // Apply user DPI scale by overriding LocalDensity for the entire TV UI tree
@@ -572,7 +579,7 @@ fun BitChordTvTheme(
 
     CompositionLocalProvider(
         LocalTvColors provides palette,
-        LocalTvFontFamily provides TvSFProDisplay,
+        LocalTvFontFamily provides fontFamily,
         LocalDensity provides scaledDensity,
     ) {
         MaterialTheme(

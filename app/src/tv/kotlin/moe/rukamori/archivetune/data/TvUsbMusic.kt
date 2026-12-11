@@ -14,18 +14,19 @@ import java.util.Locale
  * the phone's MediaStore scan stays the single source for everything else.
  */
 object TvUsbMusic {
-    private const val TAG = "BitChord"
+    private const val TAG = "JusPlayer"
     private const val MAX_DEPTH = 4
 
     private val audioExtensions = setOf(
         "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm", "3gp",
     )
 
-    fun install() {
-        LocalMediaRepository.extraLocalMusic = ::withUsbDrives
+    /** USB/mounted-storage audio files MediaStore missed, as songs not already in [found]. Blocking; call off-main. */
+    fun scanAdditional(context: Context, found: List<Song>): List<Song> {
+        val known = found.mapNotNullTo(mutableSetOf()) { it.videoId }
+        return withUsbDrives(context, found).filterNot { it.videoId in known }
     }
 
-    /** [found] (what MediaStore knows) plus any audio files on mounted storage it missed. */
     private fun withUsbDrives(context: Context, found: List<Song>): List<Song> {
         val songs = found.toMutableList()
         val knownPaths = found.mapNotNullTo(mutableSetOf()) { it.localPath }

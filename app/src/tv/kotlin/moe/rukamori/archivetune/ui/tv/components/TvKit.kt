@@ -40,6 +40,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -57,11 +60,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.tv.foundation.ExperimentalTvFoundationApi
-import androidx.tv.foundation.PivotOffsets
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.TvLazyListState
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
-import androidx.tv.foundation.lazy.list.itemsIndexed
 import moe.rukamori.archivetune.ui.tv.theme.AppleSpringPreset
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -80,6 +78,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
@@ -154,20 +155,37 @@ fun Modifier.tvLift(
         }
 }
 
-/** Click (and optional long-press) with no ripple; on TV this is also the focus target. */
+/**
+ * Click (and optional long-press) with no ripple; on TV this is also the focus target.
+ * Remotes have no long-press gesture, so MENU key fires onLongClick (the context menu).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 fun Modifier.tvClick(
     interactionSource: MutableInteractionSource,
     enabled: Boolean = true,
     onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit,
-): Modifier = combinedClickable(
-    interactionSource = interactionSource,
-    indication = null,
-    enabled = enabled,
-    onLongClick = onLongClick,
-    onClick = onClick,
-)
+): Modifier {
+    var modifier = this
+    if (onLongClick != null) {
+        modifier = modifier.onPreviewKeyEvent { event ->
+            if (event.type == KeyEventType.KeyDown && event.key == Key.Menu
+            ) {
+                onLongClick()
+                true
+            } else {
+                false
+            }
+        }
+    }
+    return modifier.combinedClickable(
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        onLongClick = onLongClick,
+        onClick = onClick,
+    )
+}
 
 /**
  * Fills the layer behind the content with the resting colour, or the white platter
@@ -276,9 +294,9 @@ private class TvFeedScrollSpec(private val anchor: Float) : BringIntoViewSpec {
 }
 
 /**
- * A horizontal row of cards powered by Compose for TV's [TvLazyRow] with [PivotOffsets].
- * As the user navigates across cards with the D-pad, the focused card is continuously and
- * smoothly pivoted into the view anchor using native TV scrolling physics.
+ * A horizontal row of cards. shortcut: tv-foundation 1.0.0-alpha12 dropped TvLazyRow/PivotOffsets,
+ * so this is foundation LazyRow; focused-card bring-into-view is LazyRow's default focus scrolling.
+ * Upgrade: restore pivot anchoring if a tv-lazy artifact is ever added.
  */
 @OptIn(ExperimentalTvFoundationApi::class)
 @Composable
@@ -294,12 +312,11 @@ fun <T> TvRow(
     contentType: (T) -> Any? = { null },
     itemContent: @Composable (index: Int, item: T) -> Unit,
 ) {
-    val state = rememberTvLazyListState()
-    TvLazyRow(
+    val state = rememberLazyListState()
+    LazyRow(
         state = state,
         contentPadding = PaddingValues(start = leading, end = trailing, top = top, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(spacing),
-        pivotOffsets = PivotOffsets(parentFraction = 0.08f, childFraction = 0.0f),
         modifier = modifier
             .fillMaxWidth()
             .focusGroup(),
@@ -420,7 +437,7 @@ fun TvLockup(
 
     Column(
         // Dp.Unspecified fills the cell it's given — a grid column rather than a shelf slot.
-        modifier = modifier.then(if (width != Dp.Unspecified) Modifier.width(width) else Modifier.fillMaxWidth()),
+        modifier = modifier.focusGroup().then(if (width != Dp.Unspecified) Modifier.width(width) else Modifier.fillMaxWidth()),
         horizontalAlignment = if (circle) Alignment.CenterHorizontally else Alignment.Start,
     ) {
         Box(

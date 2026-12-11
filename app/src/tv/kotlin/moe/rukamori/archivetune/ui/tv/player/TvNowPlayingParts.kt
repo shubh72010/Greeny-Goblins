@@ -84,13 +84,15 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import androidx.media3.common.Player
 import moe.rukamori.archivetune.data.NerdStats
-import moe.rukamori.archivetune.data.canvas.CanvasArtwork
-import moe.rukamori.archivetune.data.canvas.CanvasRepository
+import moe.rukamori.archivetune.canvas.models.CanvasArtwork
+import moe.rukamori.archivetune.ui.player.CanvasArtworkPlayer
+import moe.rukamori.archivetune.ui.player.CanvasSource
+import moe.rukamori.archivetune.ui.player.CanvasVideoKind
+import moe.rukamori.archivetune.ui.player.resolveCanvasArtworkForPlayback
 import moe.rukamori.archivetune.data.lyrics.LyricLine
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.settings.AppSettings
 import moe.rukamori.archivetune.playback.PlaybackPosition
-import moe.rukamori.archivetune.sharedui.resources.Res
 import moe.rukamori.archivetune.sharedui.resources.ic_dolby_atmos
 import moe.rukamori.archivetune.sharedui.resources.ic_player_next
 import moe.rukamori.archivetune.sharedui.resources.ic_player_pause
@@ -101,7 +103,6 @@ import moe.rukamori.archivetune.data.settings.TvPlayerStyle
 import moe.rukamori.archivetune.ui.player.ArtworkMeshBackdrop
 import moe.rukamori.archivetune.ui.player.CanvasArtworkPlayer
 import moe.rukamori.archivetune.utils.BlockedArtwork
-import moe.rukamori.archivetune.ui.player.SyncedLyricsPanel
 import moe.rukamori.archivetune.ui.player.rememberArtworkMesh
 import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
 import moe.rukamori.archivetune.ui.tv.components.TvArtwork
@@ -176,8 +177,29 @@ internal fun TvNowPlayingStage(
     val canvasEnabled by AppSettings.animatedCanvas.collectAsState()
     var canvas by remember(song.videoId) { mutableStateOf<CanvasArtwork?>(null) }
     val isArtworkBlocked = BlockedArtwork.isBlocked(song.videoId)
+    val canvasStorefront = remember {
+        val country = java.util.Locale.getDefault().country
+        if (country.length == 2) country.lowercase(java.util.Locale.ROOT) else "us"
+    }
     LaunchedEffect(song.videoId, canvasEnabled, isArtworkBlocked) {
-        canvas = if (canvasEnabled && !isArtworkBlocked) CanvasRepository.canvasFor(song) else null
+        canvas = if (canvasEnabled && !isArtworkBlocked) {
+            runCatching {
+                resolveCanvasArtworkForPlayback(
+                    mediaId = song.videoId,
+                    songTitleRaw = song.title,
+                    artistNameRaw = song.artist,
+                    albumId = song.albumId,
+                    albumTitleRaw = song.albumName,
+                    storefront = canvasStorefront,
+                    requireVertical = false,
+                    allowNetwork = true,
+                    canvasSource = CanvasSource.AUTO,
+                    videoKind = CanvasVideoKind.MUSIC,
+                )
+            }.getOrNull()
+        } else {
+            null
+        }
     }
     val side by animateFloatAsState(if (showLyrics) 1f else 0f, tween(520), label = "artToSide")
 
@@ -289,14 +311,12 @@ internal fun TvNowPlayingStage(
                     Density(density = density.density, fontScale = density.fontScale * LYRIC_FONT_SCALE)
                 }
                 CompositionLocalProvider(LocalDensity provides lyricDensity) {
-                    SyncedLyricsPanel(
+                    TvSyncedLyrics(
                         lines = lyrics,
-                        trackKey = song.videoId,
                         position = position,
-                        looking = lyricsLoading,
                         isPlaying = isPlaying,
-                        onSeekToLine = onSeek,
-                        centerFocus = true,
+                        looking = lyricsLoading,
+                        onSeek = onSeek,
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
@@ -623,7 +643,7 @@ private fun TvQualityLine(showStats: Boolean, modifier: Modifier = Modifier) {
             ) {
                 if (stats.isDolbyAtmos) {
                     Icon(
-                        painter = painterResource(Res.drawable.ic_dolby_atmos),
+                        imageVector = ic_dolby_atmos,
                         contentDescription = null,
                         tint = TvGlass.TextPrimary.copy(alpha = 0.85f),
                         modifier = Modifier.height(9.dp),
@@ -797,14 +817,12 @@ internal fun TvFlashGlyph(flash: TvFlash?, tick: Int, modifier: Modifier = Modif
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(
-                when (shown) {
-                    TvFlash.Play -> Res.drawable.ic_player_play
-                    TvFlash.Pause -> Res.drawable.ic_player_pause
-                    TvFlash.Next -> Res.drawable.ic_player_next
-                    TvFlash.Previous -> Res.drawable.ic_player_previous
-                },
-            ),
+            imageVector = when (shown) {
+                TvFlash.Play -> ic_player_play
+                TvFlash.Pause -> ic_player_pause
+                TvFlash.Next -> ic_player_next
+                TvFlash.Previous -> ic_player_previous
+            },
             contentDescription = null,
             tint = Color.White,
             modifier = Modifier.size(40.dp),
@@ -843,5 +861,58 @@ internal fun TvNothingPlaying(onBrowse: () -> Unit, modifier: Modifier = Modifie
         )
         Spacer(modifier = Modifier.height(21.dp))
         TvButton(text = "Browse Music", onClick = onBrowse, modifier = Modifier.width(208.dp).tvInitialFocus())
+    }
+}
+
+/** Synced lyrics for the TV stage: current line centred by auto-scroll, click a line to seek. */
+@Composable
+private fun TvSyncedLyrics(
+    lines: List<LyricLine>,
+    position: PlaybackPosition,
+    isPlaying: Boolean,
+    looking: Boolean,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (looking && lines.isEmpty()) {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            TvActivityIndicator()
+        }
+        return
+    }
+    if (lines.isEmpty()) return
+    val positionMs = position.positionMs
+    val currentIndex = remember(lines, positionMs) {
+        lines.indexOfLast { it.timeMs <= positionMs }.coerceAtLeast(0)
+    }
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(currentIndex) {
+        if (currentIndex > 0) runCatching { listState.animateScrollToItem(currentIndex) }
+    }
+    androidx.compose.foundation.lazy.LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = PaddingValues(vertical = 160.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        itemsIndexed(lines, key = { index, line -> "$index-${line.timeMs}" }) { index, line ->
+            val isCurrent = index == currentIndex
+            val interaction = remember { MutableInteractionSource() }
+            Text(
+                text = line.text,
+                style = (if (isCurrent) TvType.Title else TvType.Body).copy(
+                    fontWeight = if (isCurrent) FontWeight.W700 else FontWeight.W500,
+                ),
+                color = if (isCurrent) TvGlass.TextPrimary else TvGlass.TextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .tvLift(interaction, RoundedCornerShape(8.dp), focusedScale = 1.02f, elevation = 6.dp)
+                    .tvClick(interaction) { onSeek(line.timeMs) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
     }
 }

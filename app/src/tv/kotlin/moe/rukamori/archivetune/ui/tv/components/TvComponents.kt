@@ -330,7 +330,7 @@ fun TvErrorState(
             modifier = Modifier.widthIn(max = 416.dp),
         )
         Spacer(modifier = Modifier.height(19.dp))
-        TvButton(text = "Try Again", onClick = onRetry)
+        TvButton(text = "Try Again", onClick = onRetry, modifier = Modifier.tvInitialFocus())
     }
 }
 

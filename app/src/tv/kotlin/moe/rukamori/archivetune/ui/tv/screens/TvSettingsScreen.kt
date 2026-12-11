@@ -56,7 +56,7 @@ import moe.rukamori.archivetune.ui.tv.theme.TvType
 // Discord Rich Presence is hidden on TV for now; TvDiscordDialog is kept for when it returns.
 private enum class SettingsSheet { Theme, RefreshRate, Equalizer, Scrobbling, LyricsSources, Update, About }
 
-private const val DefaultBlurb = "Playback, sound and display preferences for BitChord on this TV."
+private const val DefaultBlurb = "Playback, sound and display preferences for JusPlayer on this TV."
 
 /**
  * Settings, as tvOS lays it out: the app on the left with a plain description of
@@ -272,7 +272,7 @@ fun TvSettingsScreen(
                 TvListRow(
                     title = "Appearance",
                     value = AppThemeOption.fromId(themeId).title,
-                    onFocused = { blurb = "The background behind BitChord's pages." },
+                    onFocused = { blurb = "The background behind JusPlayer's pages." },
                     onClick = { sheet = SettingsSheet.Theme },
                 )
             }
@@ -339,7 +339,7 @@ fun TvSettingsScreen(
                     TvListRow(
                         title = "Software Update",
                         value = "${update?.version.orEmpty()} Available",
-                        onFocused = { blurb = "Download and install the new version of BitChord for TV." },
+                        onFocused = { blurb = "Download and install the new version of JusPlayer for TV." },
                         onClick = { sheet = SettingsSheet.Update },
                     )
                 }

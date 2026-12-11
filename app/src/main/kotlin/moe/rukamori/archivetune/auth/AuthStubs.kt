@@ -1,29 +1,39 @@
 package moe.rukamori.archivetune.auth
 
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
+data class CapturedSession(
+    val cookie: String = "",
+    val pageId: String? = null,
+    val dataSyncId: String? = null,
+    val authUser: String? = null,
+    val visitorData: String? = null,
+    val clientVersion: String? = null,
+    val loggedIn: Boolean = false,
+)
 
-data class CapturedSession(val id: String = "")
-data class YouTubeProfile(val id: String = "", val name: String = "", val thumbnailUrl: String? = null, val profileId: String? = null, val isBrandAccount: Boolean = false)
+data class YouTubeProfile(
+    val profileId: String = "",
+    val name: String = "",
+    val handle: String = "",
+    val avatar: String? = null,
+    val isBrandAccount: Boolean = false,
+) {
+    val id: String get() = profileId
+    val thumbnailUrl: String? get() = avatar
+}
+
 data class GoogleAccountSession(
-    val id: String = "",
+    val accountId: String = "",
     val email: String = "",
     val name: String = "",
-    val avatar: String? = null,
-    val profileId: String? = null,
-    val accountId: String? = null,
+    val thumbnailUrl: String? = null,
     val signedIn: Boolean = false,
     val isBrandAccount: Boolean = false,
     val isProfileLocked: Boolean = false,
     val profiles: List<YouTubeProfile> = emptyList(),
-)
-enum class WebSessionMode { IN_APP, EXTERNAL, SIGN_IN }
+) {
+    val id: String get() = accountId
+    val avatar: String? get() = thumbnailUrl
+    val profileId: String? get() = profiles.firstOrNull()?.profileId
+}
 
-@Composable
-fun YtMusicLoginScreen(
-    mode: WebSessionMode = WebSessionMode.IN_APP,
-    configureWebView: Any? = null,
-    captureRequest: Int = 0,
-    onPageReady: (Boolean) -> Unit = {},
-    onCaptured: (Any?) -> Unit = {},
-) {}
+enum class WebSessionMode { IN_APP, EXTERNAL, SIGN_IN }

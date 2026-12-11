@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -59,7 +60,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.R
 import moe.rukamori.archivetune.data.model.BrowseType
 import moe.rukamori.archivetune.data.settings.TvSettings
@@ -109,7 +110,7 @@ typealias TvOpenDetail = (browseId: String, title: String, subtitle: String, thu
 @Composable
 fun TvApp(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     playerState: PlayerState,
     modifier: Modifier = Modifier,
 ) {
@@ -290,7 +291,7 @@ private fun Modifier.tvCanvas(artworkUrl: String?): Modifier {
 @Composable
 private fun TvMainShell(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     playerState: PlayerState,
     covered: Boolean,
     onOpenNowPlaying: () -> Unit,
@@ -562,14 +563,10 @@ private fun TvTopBar(
             .padding(top = 18.dp, start = 38.dp, end = 38.dp),
     ) {
         // The mark only, as the phone's Home heading shows it.
-        Icon(
-            painter = painterResource(R.drawable.ic_logo),
-            contentDescription = "BitChord",
-            tint = TvGlass.TextPrimary,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .height(21.dp)
-                .aspectRatio(730f / 484f),
+        JusPlayerIcon(
+            modifier = Modifier.align(Alignment.CenterStart),
+            size = 34.dp,
+            corner = 9.dp,
         )
         TvAvatarButton(
             imageUrl = if (signedIn) avatarUrl else null,
@@ -657,23 +654,32 @@ private fun TvAvatarButton(
     }
 }
 
-/** The BitChord mark, for the few places that show the app itself. */
+/**
+ * The real JusPlayer launcher icon (foreground vector over its black
+ * background). painterResource cannot load adaptive-icon XML, hence this.
+ */
 @Composable
-fun TvAppMark(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 96.dp) {
+private fun JusPlayerIcon(
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 34.dp,
+    corner: androidx.compose.ui.unit.Dp = 9.dp,
+) {
     Box(
         modifier = modifier
             .size(size)
-            .clip(androidx.compose.foundation.shape.RoundedCornerShape(size * 0.225f))
-            .background(
-                Brush.linearGradient(listOf(Color(0xFFFF5468), Color(0xFFE3173A))),
-            ),
-        contentAlignment = Alignment.Center,
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(corner))
+            .background(Color.Black),
     ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_logo),
-            contentDescription = "BitChord",
-            tint = Color.White,
-            modifier = Modifier.size(size * 0.52f),
+        Image(
+            painter = painterResource(R.drawable.ic_launcher_foreground),
+            contentDescription = "JusPlayer",
+            modifier = Modifier.fillMaxSize(),
         )
     }
+}
+
+/** The JusPlayer mark, for the few places that show the app itself. */
+@Composable
+fun TvAppMark(modifier: Modifier = Modifier, size: androidx.compose.ui.unit.Dp = 96.dp) {
+    JusPlayerIcon(modifier = modifier, size = size, corner = size * 0.225f)
 }

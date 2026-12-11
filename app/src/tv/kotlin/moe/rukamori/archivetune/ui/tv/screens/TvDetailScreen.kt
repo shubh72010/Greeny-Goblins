@@ -45,13 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.BrowseType
 import moe.rukamori.archivetune.data.model.DetailPage
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.model.UiState
 import moe.rukamori.archivetune.playback.PlayerState
-import moe.rukamori.archivetune.playback.playSongs
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.tv.components.ProvideTvComfortScrolling
 import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
@@ -79,7 +78,7 @@ fun TvDetailScreen(
     initialThumbnailUrl: String?,
     type: BrowseType,
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     playerState: PlayerState,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
@@ -232,7 +231,7 @@ private fun TvReleaseContent(
                     if (songsState.message.contains("permission", ignoreCase = true)) {
                         TvEmptyState(
                             title = "Allow Access to Music",
-                            message = "BitChord needs permission to read music on this TV and on connected USB drives.",
+                            message = "JusPlayer needs permission to read music on this TV and on connected USB drives.",
                             modifier = Modifier.height(224.dp),
                             action = { TvButton(text = "Allow Access", onClick = onRequestPermission) },
                         )

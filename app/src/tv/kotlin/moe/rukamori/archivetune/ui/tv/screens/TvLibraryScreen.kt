@@ -32,13 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.BrowseType
 import moe.rukamori.archivetune.data.model.HomeShelf
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.model.UiState
 import moe.rukamori.archivetune.playback.PlayerState
-import moe.rukamori.archivetune.playback.playSongs
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
 import moe.rukamori.archivetune.ui.tv.components.TvButton
@@ -69,7 +68,7 @@ private sealed class LibraryCategory(val key: String, val title: String) {
 @Composable
 fun TvLibraryScreen(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     playerState: PlayerState,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,

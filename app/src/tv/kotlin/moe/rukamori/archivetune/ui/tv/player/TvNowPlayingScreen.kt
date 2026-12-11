@@ -36,14 +36,12 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.media3.common.Player
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.LikeState
 import moe.rukamori.archivetune.data.model.LikeStatus
 import moe.rukamori.archivetune.data.settings.AppSettings
 import moe.rukamori.archivetune.data.settings.TvSettings
 import moe.rukamori.archivetune.playback.PlayerState
-import moe.rukamori.archivetune.playback.toggleAutoplay
-import moe.rukamori.archivetune.playback.toggleShuffle
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.tv.dialogs.TvSongActionMenuDialog
 import kotlinx.coroutines.Job
@@ -76,7 +74,7 @@ private enum class PlayerSheet { Menu }
 @Composable
 fun TvNowPlayingScreen(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     playerState: PlayerState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -104,7 +102,7 @@ fun TvNowPlayingScreen(
     val lyricsChecked by viewModel.lyricsChecked.collectAsState()
     val likeOverrides by LikeState.overrides.collectAsState()
     val isLiked = likeOverrides[song.videoId] == LikeStatus.LIKE
-    val shuffle by moe.rukamori.archivetune.playback.QueueShuffle.enabled.collectAsState()
+    val shuffle by mediaController?.shuffleModeEnabled?.collectAsState() ?: remember { mutableStateOf(false) }
     val autoplay by AppSettings.autoplay.collectAsState()
     val playerStyle by TvSettings.tvPlayerStyle.collectAsState()
 

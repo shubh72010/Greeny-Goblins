@@ -36,7 +36,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.media3.session.MediaController
+import moe.rukamori.archivetune.playback.TvPlayerBridge
 import moe.rukamori.archivetune.data.model.BrowseItem
 import moe.rukamori.archivetune.data.model.BrowseType
 import moe.rukamori.archivetune.data.model.EntityType
@@ -45,7 +45,6 @@ import moe.rukamori.archivetune.data.model.SearchHistoryEntity
 import moe.rukamori.archivetune.data.model.SearchResult
 import moe.rukamori.archivetune.data.model.Song
 import moe.rukamori.archivetune.data.model.UiState
-import moe.rukamori.archivetune.playback.playSongs
 import moe.rukamori.archivetune.ui.MainViewModel
 import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
 import moe.rukamori.archivetune.ui.tv.components.TvButton
@@ -59,6 +58,7 @@ import moe.rukamori.archivetune.ui.tv.components.TvShelf
 import moe.rukamori.archivetune.ui.tv.components.TvShelfTitle
 import moe.rukamori.archivetune.ui.tv.components.TvSongRow
 import moe.rukamori.archivetune.ui.tv.components.TvTextField
+import moe.rukamori.archivetune.ui.tv.components.tvInitialFocus
 import moe.rukamori.archivetune.ui.tv.dialogs.TvSongMenu
 import moe.rukamori.archivetune.ui.tv.theme.TvDimensions
 import kotlinx.coroutines.launch
@@ -74,7 +74,7 @@ private val SearchFilters = listOf(
 @Composable
 fun TvSearchScreen(
     viewModel: MainViewModel,
-    mediaController: MediaController?,
+    mediaController: TvPlayerBridge?,
     onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
     modifier: Modifier = Modifier,
@@ -161,7 +161,7 @@ fun TvSearchScreen(
                         keyboard?.hide()
                         viewModel.submitSearch()
                     },
-                    modifier = Modifier.widthIn(max = 576.dp),
+                    modifier = Modifier.widthIn(max = 576.dp).tvInitialFocus(),
                 )
                 if (resultsState != null) {
                     Spacer(modifier = Modifier.height(14.dp))
@@ -273,7 +273,7 @@ private fun LazyListScope.idleContent(
     if (history.isEmpty()) {
         item(key = "idleEmpty") {
             TvEmptyState(
-                title = "Search BitChord",
+                title = "Search JusPlayer",
                 message = "Find songs, albums, artists and playlists.",
                 modifier = Modifier.height(240.dp),
             )
