@@ -146,6 +146,10 @@ android {
             dimension = "device"
             buildConfigField("String", "DEVICE", "\"tv\"")
         }
+        create("wear") {
+            dimension = "device"
+            buildConfigField("String", "DEVICE", "\"wear\"")
+        }
         create("universal") {
             dimension = "abi"
             ndk {
@@ -373,6 +377,12 @@ dependencies {
     implementation(libs.androidx.tv.material)
     implementation(libs.androidx.tv.foundation)
     implementation(libs.androidx.leanback)
+    // Wear OS UI (wear flavor only, mirrors the tv flavor above)
+    add("wearImplementation", libs.wear.compose.material3)
+    add("wearImplementation", libs.wear.compose.foundation)
+    add("wearImplementation", libs.wear.compose.navigation)
+    add("wearImplementation", libs.wear.platform)
+    add("wearImplementation", libs.play.services.wearable)
     implementation(libs.androidsvg)
     implementation(libs.aboutlibraries.core)
     implementation(libs.markwon.core)
@@ -405,6 +415,7 @@ dependencies {
     implementation("androidx.media3:media3-ui-compose:${libs.versions.media3.get()}")
     add("gmsImplementation", libs.media3.cast)
     add("gmsImplementation", libs.mediarouter)
+    add("gmsImplementation", libs.play.services.wearable)
     implementation(libs.squigglyslider)
 
     implementation(libs.room.runtime)
@@ -499,7 +510,14 @@ androidComponents {
                 metadataFile.set(rootProject.layout.projectDirectory.file("IconPack/metadata.json"))
                 svgDirectory.set(rootProject.layout.projectDirectory.dir("IconPack/svg"))
                 applicationId.set(variant.applicationId)
-                targetActivityClassName.set("moe.rukamori.archivetune.MainActivity")
+                // Wear variants launch the watch activity; every other variant keeps the phone entry point.
+                targetActivityClassName.set(
+                    if (variant.name.contains("wear", ignoreCase = true)) {
+                        "moe.rukamori.archivetune.WearActivity"
+                    } else {
+                        "moe.rukamori.archivetune.MainActivity"
+                    },
+                )
                 resourceOutputDirectory.set(
                     layout.buildDirectory.dir("generated/iconPack/${variant.name}/res"),
                 )

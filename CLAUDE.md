@@ -4,7 +4,7 @@ Kotlin/Jetpack Compose YouTube Music client `moe.rukamori.archivetune` (`app/src
 
 ## Commands (always variant-qualified)
 
-20 variants = `gms|foss × mobile|tv × universal|arm64|armeabi|x86|x86_64`. Default debug `GmsMobileUniversalDebug` (`.debug` suffix). Unqualified `assembleDebug` builds all 20 and is slow — never use.
+30 variants = `gms|foss × mobile|tv|wear × universal|arm64|armeabi|x86|x86_64`. Default debug `GmsMobileUniversalDebug` (`.debug` suffix). Unqualified `assembleDebug` builds all 30 and is slow — never use.
 
 ```bash
 ./gradlew assembleGmsMobileUniversalDebug
@@ -18,7 +18,7 @@ Kotlin/Jetpack Compose YouTube Music client `moe.rukamori.archivetune` (`app/src
 
 ## Structure
 
-- `:app` only Android module; widgets in `archivetune/widget/`; flavor sources `app/src/{gms,foss,tv,debug}`; Cast (`mediarouter`) is `gmsImplementation`-only.
+- `:app` only Android module; widgets in `archivetune/widget/`; flavor sources `app/src/{gms,foss,tv,wear,debug}`; Cast (`mediarouter`) is `gmsImplementation`-only. The `wear` flavor is a standalone Wear OS player (BitChord wearos UI on the tv flavor's ViewModel/bridge, `WearActivity`); wear-only libraries are `wearImplementation`.
 - Optional submodules via `includeIfPresent` in `settings.gradle.kts`: `core`, `lyrics/{kugou,lrclib,simpmusic,paxsenix,betterlyrics,unison,youlyplus}`, `moriextractor`, `morideobfuscator`. `IconPack` is SVG source, not a module. Clone with `--recurse-submodules`.
 - In-repo JVM: `:lastfm`, `:canvas`, `:shazamkit` (`src/main/kotlin`), `:spotifycore` (`kotlin.srcDir("src")`).
 - Engine `com.github.shubh72010.JusPlayer-Engine:engine-{api,provider-newpipe,provider-api,model}:v1.6.0` from JitPack `exclusiveContent`; `engine-provider-newpipe` excludes `extractor`.

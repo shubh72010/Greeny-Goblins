@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ported from BitChord for Wear OS (https://github.com/kushagrasinghx/BitChord) — GPL-3.0. -->
+<resources>
+    <string name="connecting">Connecting…</string>
+    <string name="nothing_playing">Not Playing</string>
+    <string name="nothing_playing_body">Play something from your library.</string>
+    <string name="resume">Browse</string>
+    <string name="up_next">Up Next</string>
+    <string name="queue_empty">Nothing up next</string>
+    <string name="loading">Loading…</string>
+    <string name="playing_now">Now Playing</string>
+    <string name="more">More</string>
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="repeat_off">Off</string>
+    <string name="repeat_all">All</string>
+    <string name="repeat_one">One</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="love">Love</string>
+    <string name="loved">Loved</string>
+    <string name="volume">Volume</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+</resources>

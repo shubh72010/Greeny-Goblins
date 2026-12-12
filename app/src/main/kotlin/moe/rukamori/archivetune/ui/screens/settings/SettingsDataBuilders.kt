@@ -80,6 +80,15 @@ fun buildSettingsGroups(
                             onClick = { navController.navigate("settings/player") },
                         ),
                         SettingsItem(
+                            key = "watch_player",
+                            icon = painterResource(R.drawable.palette),
+                            title = "Watch player",
+                            subtitle = "Svartifoss player customisation for your paired watch",
+                            accentColor = MaterialTheme.colorScheme.tertiary,
+                            keywords = listOf("watch", "wear", "svartifoss", "player", "customize", "customise"),
+                            onClick = { navController.navigate("settings/watch-player") },
+                        ),
+                        SettingsItem(
                             key = "behavior",
                             icon = painterResource(R.drawable.swipe),
                             title = stringResource(R.string.settings_behavior_title),

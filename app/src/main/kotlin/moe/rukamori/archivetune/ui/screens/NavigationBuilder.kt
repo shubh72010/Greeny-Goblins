@@ -72,6 +72,7 @@ import moe.rukamori.archivetune.ui.screens.settings.LyricsSettings
 import moe.rukamori.archivetune.ui.screens.settings.MusicTogetherScreen
 import moe.rukamori.archivetune.ui.screens.settings.PalettePickerScreen
 import moe.rukamori.archivetune.ui.screens.settings.PlayerSettings
+import moe.rukamori.archivetune.ui.screens.settings.WatchPlayerSettings
 import moe.rukamori.archivetune.ui.screens.settings.PoTokenScreen
 import moe.rukamori.archivetune.ui.screens.settings.PrivacySettings
 import moe.rukamori.archivetune.ui.screens.settings.SettingsScreen
@@ -458,6 +459,10 @@ fun NavGraphBuilder.navigationBuilder(
     ) { backStackEntry ->
         ChiperSettings(navController, highlight = backStackEntry.arguments?.getString("highlight"))
     }
+    composable(
+        route = "settings/watch-player?highlight={highlight}",
+        arguments = listOf(navArgument("highlight") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) { backStackEntry -> WatchPlayerSettings(navController, highlight = backStackEntry.arguments?.getString("highlight")) }
     composable(
         route = "settings/storage?highlight={highlight}",
         arguments = listOf(navArgument("highlight") { type = NavType.StringType; nullable = true; defaultValue = null }),

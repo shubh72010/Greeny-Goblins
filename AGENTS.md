@@ -4,7 +4,7 @@ Kotlin/Jetpack Compose YouTube Music client (`moe.rukamori.archivetune`, `app/sr
 
 ## Commands — always variant-qualified
 
-3 flavor dims `gms|foss` × `mobile|tv` × `universal|arm64|armeabi|x86|x86_64` = 20 variants. Default debug = `GmsMobileUniversalDebug` (`applicationIdSuffix=.debug`). Unqualified `assembleDebug`/`lintDebug`/`testDebugUnitTest` build all 20 or fail — never use.
+3 flavor dims `gms|foss` × `mobile|tv|wear` × `universal|arm64|armeabi|x86|x86_64` = 30 variants. Default debug = `GmsMobileUniversalDebug` (`applicationIdSuffix=.debug`). Unqualified `assembleDebug`/`lintDebug`/`testDebugUnitTest` build all 30 or fail — never use.
 
 ```bash
 ./gradlew assembleGmsMobileUniversalDebug              # single debug APK (fast path)
@@ -18,7 +18,7 @@ Kotlin/Jetpack Compose YouTube Music client (`moe.rukamori.archivetune`, `app/sr
 
 ## Structure
 
-- `:app` is the only Android module. Flavor sources `app/src/{gms,foss,tv,debug}`; Cast (`mediarouter`) is `gmsImplementation`-only.
+- `:app` is the only Android module. Flavor sources `app/src/{gms,foss,tv,wear,debug}`; Cast (`mediarouter`) is `gmsImplementation`-only. The `wear` flavor is a standalone Wear OS player (BitChord wearos UI ported onto the tv flavor's ViewModel/bridge over `MusicService`, `WearActivity`); wear-only libraries are `wearImplementation`. On wear, `MusicService` holds a Wi-Fi network via `utils/WifiNetworkRequester` (`BuildConfig.DEVICE == "wear"` guard) so fetch/streaming use the watch's own Wi-Fi instead of the Bluetooth-tethered default network. Wear UI automation goes through `scripts/wear_ui.py` (uiautomator-hierarchy taps by text/desc/id — never guessed adb coordinates).
 - 4 optional submodules pulled in via `includeIfPresent` in `settings.gradle.kts`: `core` (InnerTube), `lyrics` (7 provider modules: kugou/lrclib/simpmusic/paxsenix/betterlyrics/unison/youlyplus), `moriextractor`, `morideobfuscator` — the build succeeds without them. The 5th, `IconPack`, is NOT a Gradle module and not in `includeIfPresent`; it is the SVG source dir consumed by `buildSrc/GenerateIconPackTask` (needs `-Djava.awt.headless=true`, already in `gradle.properties`), wired per-variant via `androidComponents.onVariants`.
 - `buildSrc/SettingsSearchIndexTask` **generates** `SettingsSearchIndex.g.kt` (settings search rows) at build time — edit the scan inputs, never the generated file.
 - In-repo JVM modules: `:lastfm`, `:canvas`, `:shazamkit` (standard `src/main/kotlin`), `:spotifycore` (`kotlin.srcDir("src")`, not `src/main/kotlin`).

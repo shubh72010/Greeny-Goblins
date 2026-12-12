@@ -106,6 +106,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
@@ -296,6 +297,7 @@ import moe.rukamori.archivetune.ui.screens.settings.ListenBrainzManager
 import moe.rukamori.archivetune.utils.AuthScopedCacheValue
 import moe.rukamori.archivetune.utils.CoilBitmapLoader
 import moe.rukamori.archivetune.utils.NetworkConnectivityObserver
+import moe.rukamori.archivetune.utils.WifiNetworkRequester
 import moe.rukamori.archivetune.engine.JusPlayerEngineResolver
 import moe.rukamori.archivetune.utils.StreamClientUtils
 import moe.rukamori.archivetune.utils.SyncUtils
@@ -415,6 +417,11 @@ class MusicService :
 
     private lateinit var connectivityManager: ConnectivityManager
     lateinit var connectivityObserver: NetworkConnectivityObserver
+    // Wear only: holds the watch's Wi-Fi for fetch/streaming (see WifiNetworkRequester).
+    private var wifiNetworkRequester: WifiNetworkRequester? = null
+    private val idleWifiState = MutableStateFlow<WifiNetworkRequester.WifiState>(WifiNetworkRequester.WifiState.Idle)
+    val wearWifiState: StateFlow<WifiNetworkRequester.WifiState>
+        get() = wifiNetworkRequester?.state ?: idleWifiState
     val waitingForNetworkConnection = MutableStateFlow(false)
     private val isNetworkConnected = MutableStateFlow(false)
 
@@ -1325,6 +1332,10 @@ class MusicService :
 
         connectivityManager = getSystemService()!!
         connectivityObserver = NetworkConnectivityObserver(this)
+        if (BuildConfig.DEVICE == "wear") {
+            val requester = WifiNetworkRequester(applicationContext).also { it.start() }
+            wifiNetworkRequester = requester
+        }
 
         scope.launch {
             connectivityObserver.networkStatus.collect { isConnected ->
@@ -9939,6 +9950,11 @@ class MusicService :
         }
         try {
             connectivityObserver.unregister()
+        } catch (_: Exception) {
+        }
+        try {
+            wifiNetworkRequester?.stop()
+            wifiNetworkRequester = null
         } catch (_: Exception) {
         }
         abandonAudioFocus()
