@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -20,6 +21,9 @@ import moe.rukamori.archivetune.auth.SwitchSavedYouTubeAccountUseCase
 import moe.rukamori.archivetune.auth.WebSessionMode
 import moe.rukamori.archivetune.auth.YouTubeProfile
 import moe.rukamori.archivetune.constants.InnerTubeCookieKey
+import moe.rukamori.archivetune.constants.SelectedYtmPlaylistsKey
+import moe.rukamori.archivetune.constants.VisitorDataKey
+import moe.rukamori.archivetune.constants.YtmSyncKey
 import moe.rukamori.archivetune.constants.PlaylistSortType
 import moe.rukamori.archivetune.constants.SavedAccountsKey
 import moe.rukamori.archivetune.data.AppUpdateChecker
@@ -133,7 +137,11 @@ class MainViewModel
             refresh(Feed.HOME)
             loadAccounts()
             viewModelScope.launch {
-                database.quickPicks().collect { rows -> quickPicks.value = rows.map { it.toTvSong() } }
+                combine(database.quickPicks(), database.recentSongs(15)) { picks, recent ->
+                    // The picks query joins related_song_map, which only the
+                    // phone player populates; fall back to recent plays on TV.
+                    (picks.ifEmpty { recent }).map { it.toTvSong() }
+                }.collect { quickPicks.value = it }
             }
             viewModelScope.launch {
                 context.dataStore.data.collect { prefs ->
@@ -141,6 +149,7 @@ class MainViewModel
                     signedIn.value = cookie.isNotBlank()
                     savedAccounts = decodeSavedAccounts(prefs[SavedAccountsKey].orEmpty())
                     refreshAccounts(cookie)
+                    if (cookie.isNotBlank() && account.value?.thumbnailUrl == null) fetchAccountAvatar()
                 }
             }
             viewModelScope.launch {
@@ -161,6 +170,8 @@ class MainViewModel
 
         // ---------- accounts ----------
 
+        private var cachedAvatarUrl: String? = null
+
         private fun SavedAccount.toSession(currentCookie: String): GoogleAccountSession {
             val profile = YouTubeProfile(
                 profileId = "default:$id",
@@ -169,12 +180,13 @@ class MainViewModel
                 avatar = null,
                 isBrandAccount = false,
             )
+            val isCurrent = innerTubeCookie == currentCookie && currentCookie.isNotBlank()
             return GoogleAccountSession(
                 accountId = id,
                 email = email,
                 name = name,
-                thumbnailUrl = null,
-                signedIn = innerTubeCookie == currentCookie && currentCookie.isNotBlank(),
+                thumbnailUrl = if (isCurrent) cachedAvatarUrl else null,
+                signedIn = isCurrent,
                 profiles = listOf(profile),
             )
         }
@@ -222,9 +234,66 @@ class MainViewModel
             }
         }
 
+        private var avatarJob: Job? = null
+
+        private fun fetchAccountAvatar() {
+            avatarJob?.cancel()
+            avatarJob = viewModelScope.launch(Dispatchers.IO) {
+                val thumb = YouTube.accountInfo().getOrNull()?.thumbnailUrl
+                    ?: YouTube.accountChannels().getOrNull()?.firstOrNull { it.isSelected }?.thumbnailUrl
+                    ?: YouTube.accountChannels().getOrNull()?.firstOrNull()?.thumbnailUrl
+                if (thumb.isNullOrBlank()) {
+                    android.util.Log.w("TvSignIn", "account avatar thumbnail missing")
+                    return@launch
+                }
+                cachedAvatarUrl = thumb
+                account.value = account.value?.copy(thumbnailUrl = thumb)
+                googleAccounts.value = googleAccounts.value.map { existing ->
+                    if (existing.accountId == activeAccountId.value) existing.copy(thumbnailUrl = thumb) else existing
+                }
+            }
+        }
+
+        /** Mirrors the phone's "save current account": completeLogin alone never writes SavedAccounts. */
+        private suspend fun persistCurrentAsSavedAccount(session: moe.rukamori.archivetune.auth.YouTubeLoginSession) {
+            val prefs = context.dataStore.data.first()
+            val cookie = prefs[InnerTubeCookieKey].orEmpty()
+            if (cookie.isBlank()) return
+            val existing = decodeSavedAccounts(prefs[SavedAccountsKey].orEmpty())
+            if (existing.any { it.innerTubeCookie == cookie }) return
+            val saved = SavedAccount(
+                id = java.util.UUID.randomUUID().toString(),
+                name = session.accountName,
+                email = session.accountEmail,
+                channelHandle = session.accountChannelHandle,
+                innerTubeCookie = cookie,
+                visitorData = prefs[VisitorDataKey].orEmpty(),
+                dataSyncId = session.authState.dataSyncId.orEmpty(),
+                ytmSync = prefs[YtmSyncKey] ?: false,
+                selectedYtmPlaylists = prefs[SelectedYtmPlaylistsKey].orEmpty(),
+            )
+            context.dataStore.edit { it[SavedAccountsKey] = encodeSavedAccounts(existing + saved) }
+        }
+
         fun onWebSession(session: CapturedSession, mode: WebSessionMode, cb: (Boolean) -> Unit) {
             viewModelScope.launch {
+                // completeLogin installs the candidate cookie globally before
+                // validating it; restore the previous state on failure so a
+                // bad capture can't poison every later request with 401s.
+                val previousAuthState = YouTube.authState
                 val result = completeLogin(session.cookie, session.visitorData, session.dataSyncId)
+                if (result.isFailure) {
+                    YouTube.authState = previousAuthState
+                    android.util.Log.e("TvSignIn", "completeLogin failed", result.exceptionOrNull())
+                } else {
+                    val loginSession = result.getOrThrow()
+                    persistCurrentAsSavedAccount(loginSession)
+                    // Personalize immediately: reload feeds with the new auth.
+                    refresh(Feed.HOME)
+                    loadLibrary()
+                    loadExplore()
+                    fetchAccountAvatar()
+                }
                 cb(result.isSuccess)
             }
         }

@@ -126,6 +126,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogProperties
@@ -1568,40 +1569,90 @@ fun BottomSheetPlayer(
                             }
                         }
                     }
-                } else {
-                    Row(
-                        modifier =
-                            Modifier
-                                .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Horizontal))
-                                .padding(bottom = 0.dp),
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.BottomCenter,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            val screenWidth = LocalConfiguration.current.screenWidthDp
-                            val thumbnailSize = (screenWidth * 0.4).dp
+                } else if (playerDesignStyle == PlayerDesignStyle.V4) {
+                    // Cinematic landscape: height-capped artwork, transport shrinks in PlayerPlaybackControls.
+                    val config = LocalConfiguration.current
+                    val thumbnailSize = minOf(config.screenWidthDp * 0.4f, config.screenHeightDp * 0.84f).dp
+                    LandscapeStylePlayerRow(
+                        queuePeekHeight = queueSheetState.collapsedBound,
+                        modifier = Modifier.fillMaxSize().nestedScroll(state.preUpPostDownNestedScrollConnection),
+                        thumbnail = {
                             Thumbnail(
                                 sliderPositionProvider = { sliderPosition },
                                 modifier = Modifier.size(thumbnailSize),
                                 isPlayerExpanded = state.isExpanded,
                             )
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier =
-                                Modifier
-                                    .weight(1f)
-                                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
-                        ) {
-                            Spacer(Modifier.weight(1f))
-
-                            enrichedMetadata?.let {
-                                controlsContent(it)
-                            }
-
-                            Spacer(Modifier.weight(1f))
-                        }
+                        },
+                    ) {
+                        enrichedMetadata?.let { controlsContent(it) }
+                    }
+                } else if (playerDesignStyle == PlayerDesignStyle.V2) {
+                    // V2 landscape: same height cap group as V4 (portrait weight 0.4f).
+                    val config = LocalConfiguration.current
+                    val thumbnailSize = minOf(config.screenWidthDp * 0.4f, config.screenHeightDp * 0.84f).dp
+                    LandscapeStylePlayerRow(
+                        queuePeekHeight = queueSheetState.collapsedBound,
+                        modifier = Modifier.fillMaxSize().nestedScroll(state.preUpPostDownNestedScrollConnection),
+                        thumbnail = {
+                            Thumbnail(
+                                sliderPositionProvider = { sliderPosition },
+                                modifier = Modifier.size(thumbnailSize),
+                                isPlayerExpanded = state.isExpanded,
+                            )
+                        },
+                    ) {
+                        enrichedMetadata?.let { controlsContent(it) }
+                    }
+                } else if (playerDesignStyle == PlayerDesignStyle.V3) {
+                    // V3 landscape: same height cap group as V4 (portrait weight 0.4f).
+                    val config = LocalConfiguration.current
+                    val thumbnailSize = minOf(config.screenWidthDp * 0.4f, config.screenHeightDp * 0.84f).dp
+                    LandscapeStylePlayerRow(
+                        queuePeekHeight = queueSheetState.collapsedBound,
+                        modifier = Modifier.fillMaxSize().nestedScroll(state.preUpPostDownNestedScrollConnection),
+                        thumbnail = {
+                            Thumbnail(
+                                sliderPositionProvider = { sliderPosition },
+                                modifier = Modifier.size(thumbnailSize),
+                                isPlayerExpanded = state.isExpanded,
+                            )
+                        },
+                    ) {
+                        enrichedMetadata?.let { controlsContent(it) }
+                    }
+                } else if (playerDesignStyle == PlayerDesignStyle.V6) {
+                    // V6 landscape: larger artwork (portrait weight 1f group).
+                    val config = LocalConfiguration.current
+                    val thumbnailSize = minOf(config.screenWidthDp * 0.4f, config.screenHeightDp * 0.92f).dp
+                    LandscapeStylePlayerRow(
+                        queuePeekHeight = queueSheetState.collapsedBound,
+                        modifier = Modifier.fillMaxSize().nestedScroll(state.preUpPostDownNestedScrollConnection),
+                        thumbnail = {
+                            Thumbnail(
+                                sliderPositionProvider = { sliderPosition },
+                                modifier = Modifier.size(thumbnailSize),
+                                isPlayerExpanded = state.isExpanded,
+                            )
+                        },
+                    ) {
+                        enrichedMetadata?.let { controlsContent(it) }
+                    }
+                } else {
+                    // V1 landscape: larger artwork (portrait weight 1f group).
+                    val config = LocalConfiguration.current
+                    val thumbnailSize = minOf(config.screenWidthDp * 0.4f, config.screenHeightDp * 0.92f).dp
+                    LandscapeStylePlayerRow(
+                        queuePeekHeight = queueSheetState.collapsedBound,
+                        modifier = Modifier.fillMaxSize().nestedScroll(state.preUpPostDownNestedScrollConnection),
+                        thumbnail = {
+                            Thumbnail(
+                                sliderPositionProvider = { sliderPosition },
+                                modifier = Modifier.size(thumbnailSize),
+                                isPlayerExpanded = state.isExpanded,
+                            )
+                        },
+                    ) {
+                        enrichedMetadata?.let { controlsContent(it) }
                     }
                 }
             }
@@ -2824,6 +2875,47 @@ private fun LittlePlayerContent(
                             ),
                 )
             }
+        }
+    }
+}
+
+// Landscape two-pane scaffold shared by the styles without a bespoke landscape layout
+// (V1/V2/V3/V4/V6). Each style branch above picks its own thumbnail size; the collapsed
+// queue bar only overlays the right pane in landscape (see Queue.kt), so only the
+// controls column reserves queuePeekHeight — the artwork pane keeps the full height.
+// Controls are bottom-anchored just above that bar (like portrait's stacked column)
+// instead of centered, which left a dead gap between transport and Queue/Lyrics.
+@Composable
+private fun LandscapeStylePlayerRow(
+    queuePeekHeight: Dp,
+    modifier: Modifier = Modifier,
+    thumbnail: @Composable () -> Unit,
+    controls: @Composable ColumnScope.() -> Unit,
+) {
+    Row(
+        modifier =
+            modifier.windowInsetsPadding(
+                WindowInsets.systemBars.only(WindowInsetsSides.Horizontal),
+            ),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.weight(1f).fillMaxHeight(),
+        ) {
+            thumbnail()
+        }
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(bottom = queuePeekHeight)
+                    .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Top)),
+        ) {
+            Spacer(Modifier.weight(1f))
+            controls()
+            Spacer(Modifier.height(12.dp))
         }
     }
 }

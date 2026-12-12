@@ -7,6 +7,7 @@
 
 package moe.rukamori.archivetune.ui.player
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
@@ -63,6 +64,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -165,6 +167,9 @@ fun Thumbnail(
         key = PlayerDesignStyleKey,
         defaultValue = PlayerDesignStyle.V4,
     )
+    // Landscape only: the square artwork must fit the height left after the header.
+    // Portrait keeps the width-based sizing below unchanged.
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val (maxCanvasCacheSize, _) =
         rememberPreference(
             key = MaxCanvasCacheSizeKey,
@@ -383,7 +388,7 @@ fun Thumbnail(
                 // Now Playing header
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = if (isLandscape) 8.dp else 16.dp),
                 ) {
                     Text(
                         text = stringResource(R.string.now_playing),
@@ -411,6 +416,7 @@ fun Thumbnail(
                 ) {
                     val horizontalLazyGridItemWidth = maxWidth * horizontalLazyGridItemWidthFactor
                     val containerMaxWidth = maxWidth
+                    val containerMaxHeight = maxHeight
 
                     LazyHorizontalGrid(
                         state = thumbnailLazyGridState,
@@ -553,10 +559,15 @@ fun Thumbnail(
                             ) {
                                 val thumbnailShape =
                                     rememberThumbnailShape(ThumbnailShapeKind.SONG, thumbnailCornerRadius, item.mediaId)
+                                val widthBasedArtworkSize = containerMaxWidth - (PlayerHorizontalPadding * 2)
+                                val artworkSize =
+                                    if (isLandscape && containerMaxHeight < widthBasedArtworkSize) {
+                                        containerMaxHeight
+                                    } else {
+                                        widthBasedArtworkSize
+                                    }
                                 Box(
-                                    modifier =
-                                        Modifier
-                                            .size(containerMaxWidth - (PlayerHorizontalPadding * 2)),
+                                    modifier = Modifier.size(artworkSize),
                                 ) {
                                     val isCoverHidden = hidePlayerThumbnail || isItemArtworkBlocked
                                     if (isCoverHidden) {

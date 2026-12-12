@@ -934,6 +934,9 @@ fun PlayerPlaybackControls(
     val view = LocalView.current
     val usePlayerGlass = isPlayerGlassEnabled()
     val (enableHapticFeedback) = rememberPreference(EnableHapticFeedbackKey, true)
+    // Landscape transport sizing only; portrait sizes below are unchanged.
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val landscapeHeightDp = LocalConfiguration.current.screenHeightDp
 
     val cinematicPlayPauseCorner by animateDpAsState(
         targetValue = if (isPlaying) 28.dp else 44.dp,
@@ -1228,7 +1231,15 @@ fun PlayerPlaybackControls(
                 val baseSmallIcon = 22.dp
                 val baseLargeRadius = 18.dp
                 val baseSmallRadius = 16.dp
-                val centerSize = 88.dp
+                val centerSize =
+                    if (!isLandscape) {
+                        88.dp
+                    } else when {
+                        landscapeHeightDp < 500 -> 64.dp
+                        landscapeHeightDp < 700 -> 76.dp
+                        else -> 88.dp
+                    }
+                val centerIconSize = centerSize * 0.5f
                 val centerPadding = 40.dp
                 val sideTotal = (maxWidth - centerSize - centerPadding) / 2f
                 val scale =
@@ -1337,7 +1348,7 @@ fun PlayerPlaybackControls(
                         modifier =
                             Modifier
                                 .padding(horizontal = 20.dp)
-                                .size(88.dp)
+                                .size(centerSize)
                                 .playerLiquidGlass(
                                     shape = RoundedCornerShape(cinematicPlayPauseCorner),
                                     enabled = usePlayerGlass,
@@ -1351,7 +1362,7 @@ fun PlayerPlaybackControls(
                             val playIconColor = if (usePlayerGlass) Color(0xFF141414) else icBackgroundColor
                             if (isLoading) {
                                 CircularWavyProgressIndicator(
-                                    modifier = Modifier.size(40.dp),
+                                    modifier = Modifier.size(centerIconSize * 0.9f),
                                     color = playIconColor,
                                 )
                             } else {
@@ -1366,7 +1377,7 @@ fun PlayerPlaybackControls(
                                         ),
                                     contentDescription = null,
                                     tint = playIconColor,
-                                    modifier = Modifier.size(44.dp),
+                                    modifier = Modifier.size(centerIconSize),
                                 )
                             }
                         }
@@ -1659,6 +1670,10 @@ fun PlayerPlaybackControls(
         }
 
         PlayerDesignStyle.V6 -> {
+            val v6CompactLandscape = isLandscape && landscapeHeightDp < 500
+            val v6CenterHeight = if (v6CompactLandscape) 64.dp else 80.dp
+            val v6SideHeight = if (v6CompactLandscape) 48.dp else 56.dp
+            val v6CenterIcon = if (v6CompactLandscape) 32.dp else 44.dp
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier =
@@ -1696,7 +1711,7 @@ fun PlayerPlaybackControls(
                             modifier =
                                 Modifier
                                     .weight(1f)
-                                    .height(56.dp)
+                                    .height(v6SideHeight)
                                     .playerLiquidGlass(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp, topEnd = 8.dp, bottomEnd = 8.dp), usePlayerGlass),
                         ) {
                             Box(
@@ -1731,7 +1746,7 @@ fun PlayerPlaybackControls(
                             color = if (usePlayerGlass) Color.Transparent else textButtonColor,
                             modifier =
                                 Modifier
-                                    .size(width = 88.dp, height = 80.dp)
+                                    .size(width = 88.dp, height = v6CenterHeight)
                                     .playerLiquidGlass(
                                         shape = RoundedCornerShape(28.dp),
                                         enabled = usePlayerGlass,
@@ -1760,7 +1775,7 @@ fun PlayerPlaybackControls(
                                             ),
                                         contentDescription = null,
                                         tint = playIconColor,
-                                        modifier = Modifier.size(44.dp),
+                                        modifier = Modifier.size(v6CenterIcon),
                                     )
                                 }
                             }
@@ -1785,7 +1800,7 @@ fun PlayerPlaybackControls(
                             modifier =
                                 Modifier
                                     .weight(1f)
-                                    .height(56.dp)
+                                    .height(v6SideHeight)
                                     .playerLiquidGlass(RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp, topEnd = 22.dp, bottomEnd = 22.dp), usePlayerGlass),
                         ) {
                             Box(
@@ -1987,7 +2002,11 @@ fun PlayerControlsContent(
         )
     }
 
-    Spacer(Modifier.height(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.dp else 12.dp))
+    // Landscape only: spread the short right pane so the group fills it instead of
+    // clustering; portrait keeps the 0dp spacing for V2/V3/V4.
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val tightSpacerGroup = playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)
+    Spacer(Modifier.height(if (tightSpacerGroup && isLandscape) 12.dp else if (tightSpacerGroup) 0.dp else 12.dp))
 
     PlayerSlider(
         sliderStyle = sliderStyle,
@@ -2049,7 +2068,7 @@ fun PlayerControlsContent(
             },
     )
 
-    Spacer(Modifier.height(if (playerDesignStyle in setOf(PlayerDesignStyle.V2, PlayerDesignStyle.V3, PlayerDesignStyle.V4)) 0.dp else 12.dp))
+    Spacer(Modifier.height(if (tightSpacerGroup && isLandscape) 16.dp else if (tightSpacerGroup) 0.dp else 12.dp))
 
     PlayerPlaybackControls(
         playerDesignStyle = playerDesignStyle,

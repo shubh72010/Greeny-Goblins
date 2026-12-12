@@ -1088,6 +1088,7 @@ private fun TvStep(number: Int, text: String) {
 @Composable
 private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSignedIn: () -> Unit) {
     var capture by remember { mutableIntStateOf(0) }
+    var signInStatus by remember { mutableStateOf<String?>(null) }
     // Google's page owns the D-pad while one of its fields has focus, so Up can't
     // be counted on to reach the buttons above it. Back does: the first press
     // comes up to Done / Cancel, a second leaves sign-in.
@@ -1125,7 +1126,23 @@ private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSigne
                 }
                 TvButton(text = "Cancel", onClick = onBack)
                 Spacer(modifier = Modifier.width(10.dp))
-                TvButton(text = "Done", isPrimary = true, onClick = { capture++ }, modifier = Modifier.focusRequester(doneFocus))
+                TvButton(
+                    text = "Done",
+                    isPrimary = true,
+                    onClick = {
+                        signInStatus = "Checking sign-in…"
+                        capture++
+                    },
+                    modifier = Modifier.focusRequester(doneFocus),
+                )
+            }
+            signInStatus?.let { status ->
+                Text(
+                    text = status,
+                    style = TvType.Caption,
+                    color = TvGlass.TextSecondary,
+                    modifier = Modifier.padding(horizontal = 32.dp, vertical = 6.dp),
+                )
             }
             Box(
                 modifier = Modifier
@@ -1137,9 +1154,14 @@ private fun TvGoogleSignIn(viewModel: MainViewModel, onBack: () -> Unit, onSigne
                     configureWebView = ::configureTvSignInWebView,
                     captureRequest = capture,
                     onPageReady = { ready -> if (ready) capture++ },
-                    onCaptured = { session ->
+                    onCaptured = { session, report ->
                         viewModel.onWebSession(session, WebSessionMode.SIGN_IN) { success ->
-                            if (success) onSignedIn()
+                            report(success)
+                            if (success) {
+                                onSignedIn()
+                            } else {
+                                signInStatus = "Sign-in not detected yet — finish signing in above, then press Done again."
+                            }
                         }
                     },
                 )

@@ -31,7 +31,7 @@ fun YtMusicLoginScreen(
     configureWebView: (WebView) -> Unit = {},
     captureRequest: Int = 0,
     onPageReady: (Boolean) -> Unit = {},
-    onCaptured: (CapturedSession) -> Unit = {},
+    onCaptured: (CapturedSession, (Boolean) -> Unit) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -39,10 +39,16 @@ fun YtMusicLoginScreen(
     var captured by remember { mutableStateOf(false) }
     var readySignalled by remember { mutableStateOf(false) }
 
+    var lastFinishedUrl by remember { mutableStateOf<String?>(null) }
+
     fun tryCapture(webView: WebView) {
         if (captured) return
+        // Only capture on a landed YouTube page, like the phone flow: on
+        // accounts.google.com the jar may still be missing youtube cookies.
+        val host = runCatching { android.net.Uri.parse(lastFinishedUrl).host }.getOrNull().orEmpty()
+        if (host != "youtube.com" && !host.endsWith(".youtube.com")) return
         val cookie = mergeCookies()
-        if (!cookie.contains("SAPISID")) return
+        if (!cookie.contains("SAPISID=") || !(cookie.contains("SID=") || cookie.contains("__Secure-1PSID="))) return
         captured = true
         webView.evaluateJavascript("document.documentElement.innerHTML") { html ->
             val raw = runCatching { org.json.JSONTokener(html).nextValue() as? String }.getOrNull().orEmpty()
@@ -55,7 +61,10 @@ fun YtMusicLoginScreen(
                     visitorData = visitor,
                     loggedIn = true,
                 ),
-            )
+            ) { success ->
+                // A failed login attempt must not latch: Done retries stay possible.
+                if (!success) captured = false
+            }
         }
     }
 
@@ -70,6 +79,7 @@ fun YtMusicLoginScreen(
             webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
                     super.onPageFinished(view, url)
+                    lastFinishedUrl = url
                     if (!readySignalled) {
                         readySignalled = true
                         onPageReady(true)
@@ -111,13 +121,15 @@ fun YtMusicLoginScreen(
 private fun mergeCookies(): String {
     val manager = CookieManager.getInstance()
     val parts = linkedMapOf<String, String>()
+    // Mirror the phone flow exactly: youtube.com-scoped cookies only. Reading
+    // google.com cookies last would overwrite SAPISID with the google-scoped
+    // value, and the resulting SAPISIDHASH is rejected with 401.
     val urls = listOf(
         "https://music.youtube.com",
-        "https://accounts.google.com",
         "https://www.youtube.com",
         "https://youtube.com",
-        "https://myaccount.google.com",
     )
+    manager.flush()
     for (url in urls) {
         manager.getCookie(url)?.split(';')?.forEach { chunk ->
             val trimmed = chunk.trim()
