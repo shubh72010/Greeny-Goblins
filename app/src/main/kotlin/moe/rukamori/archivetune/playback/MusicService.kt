@@ -299,6 +299,9 @@ import moe.rukamori.archivetune.utils.get
 import moe.rukamori.archivetune.utils.PreferenceStore
 import moe.rukamori.archivetune.utils.getAsync
 import moe.rukamori.archivetune.utils.BlockedArtwork
+import moe.rukamori.archivetune.wear.WearBridge
+import moe.rukamori.archivetune.wear.WearPlaybackSnapshot
+import moe.rukamori.archivetune.wear.WearProtocol
 import moe.rukamori.archivetune.utils.isLocalMediaId
 import moe.rukamori.archivetune.utils.isLowDataModeActive
 import moe.rukamori.archivetune.utils.reportException
@@ -327,6 +330,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.time.Duration.Companion.seconds
@@ -380,6 +384,9 @@ class MusicService :
     private lateinit var audioOutputResolver: AudioOutputResolver
 
     val activeAudioDevice get() = audioOutputResolver.activeAudioDevice
+
+    private var preferredWearOutputDeviceId: Int? = null
+    private var lastObservedWearLiked: Pair<String, Boolean>? = null
 
     fun refreshActiveDevice() = audioOutputResolver.refresh()
 
@@ -1289,6 +1296,16 @@ class MusicService :
                 player.repeatMode = repeatMode
                 playerVolume.value = volume
                 updateAudioOffload(offload && !crossfadePrefEnabled)
+            }
+        }
+
+        WearBridge.attachService(this)
+        scope.launch {
+            currentSong.collect { songEntity ->
+                if (songEntity != null) {
+                    lastObservedWearLiked = songEntity.song.id to songEntity.song.liked
+                    notifyWearPlaybackChanged()
+                }
             }
         }
 
@@ -2536,6 +2553,8 @@ class MusicService :
         if (outputSignature == lastAudioOutputDeviceSignature) return
         lastAudioOutputDeviceSignature = outputSignature
         audioOutputResolver.refresh()
+        WearBridge.onOutputsChanged()
+        notifyWearPlaybackChanged()
         cancelCrossfade(resetVolume = true, resetPauseAtEnd = true)
         player.setAudioAttributes(playbackAudioAttributes(), false)
         audioRouteRecoveryJob?.cancel()
@@ -6472,6 +6491,10 @@ class MusicService :
                     } ?: return@launch
 
                 syncUtils.likeSong(song)
+                withContext(Dispatchers.Main) {
+                    lastObservedWearLiked = song.id to song.liked
+                    notifyWearPlaybackChanged()
+                }
 
                 // Check if auto-download on like is enabled and the song is now liked
                 if (!song.isLocal && dataStore.get(AutoDownloadOnLikeKey, true) && song.liked) {
@@ -7283,6 +7306,8 @@ class MusicService :
         if (queue.isNotEmpty()) {
             lyricsPreloadManager?.onSongChanged(currentIndex, queue)
         }
+        notifyWearPlaybackChanged()
+        WearBridge.onQueueChanged()
 
         val joined = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Joined
         if (joined?.role is moe.rukamori.archivetune.together.TogetherRole.Guest &&
@@ -7491,6 +7516,7 @@ class MusicService :
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
         super.onIsPlayingChanged(isPlaying)
+        notifyWearPlaybackChanged()
         secondaryCrossfadePlayer?.let { secondaryPlayer ->
             if (isCrossfading && !crossfadeHandoffInProgress) {
                 if (isPlaying) {
@@ -7621,6 +7647,8 @@ class MusicService :
         if (events.containsAny(EVENT_TIMELINE_CHANGED, EVENT_POSITION_DISCONTINUITY)) {
             if (!isGlobalCrossfadePreviewActive() && !isOptimisticPlayPending()) {
                 currentMediaMetadata.value = player.currentMetadata
+                notifyWearPlaybackChanged()
+                WearBridge.onQueueChanged()
             }
             requestDiscordSync(
                 reason = "timeline_or_position_discontinuity",
@@ -7770,6 +7798,7 @@ class MusicService :
 
     override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
         updateNotification()
+        notifyWearPlaybackChanged()
         val joined = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Joined
         if (joined?.role is moe.rukamori.archivetune.together.TogetherRole.Guest) {
             if (!isTogetherApplyingRemote()) {
@@ -7802,6 +7831,7 @@ class MusicService :
 
     override fun onRepeatModeChanged(repeatMode: Int) {
         updateNotification()
+        notifyWearPlaybackChanged()
         val joined = togetherSessionState.value as? moe.rukamori.archivetune.together.TogetherSessionState.Joined
         if (joined?.role is moe.rukamori.archivetune.together.TogetherRole.Guest) {
             if (!isTogetherApplyingRemote()) {
@@ -9632,6 +9662,7 @@ class MusicService :
     }
 
     override fun onDestroy() {
+        WearBridge.detachService(this)
         discordServiceStopping = true
         requestDiscordSync(
             reason = "service_destroy",
@@ -9898,6 +9929,407 @@ class MusicService :
 
     fun updateWidget() {
         widgetUpdater.update()
+    }
+
+    // ── Wear OS Bridge Support ──────────────────────────────────────────────────
+
+    private fun notifyWearPlaybackChanged() {
+        if (!::player.isInitialized || isGlobalCrossfadePreviewActive() || isOptimisticPlayPending()) return
+        WearBridge.onPlaybackStateChanged(wearSnapshotState())
+    }
+
+    internal fun wearTogglePlayPause() {
+        if (!::player.isInitialized) return
+        if (WearBridge.watchOutput.value.active) {
+            WearBridge.toggleWatchSpeakerPlayPause()
+            return
+        }
+        if (player.isPlaying) {
+            player.pause()
+        } else {
+            if (player.playbackState == STATE_IDLE) player.prepare()
+            player.play()
+        }
+    }
+
+    internal fun wearPlay() {
+        if (!::player.isInitialized) return
+        if (WearBridge.watchOutput.value.active) {
+            if (!WearBridge.watchOutput.value.watchIsPlaying) {
+                WearBridge.toggleWatchSpeakerPlayPause()
+            }
+            return
+        }
+        if (player.playbackState == STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    internal fun wearPause() {
+        if (!::player.isInitialized) return
+        if (WearBridge.watchOutput.value.active) {
+            if (WearBridge.watchOutput.value.watchIsPlaying) {
+                WearBridge.toggleWatchSpeakerPlayPause()
+            }
+            return
+        }
+        player.pause()
+    }
+
+    internal fun wearNext() {
+        if (!::player.isInitialized) return
+        if (WearBridge.watchOutput.value.active) {
+            if (player.hasNextMediaItem()) {
+                player.seekToNextMediaItem()
+                WearBridge.streamCurrentToWatch(playWhenReady = true, startPositionMs = 0L)
+            }
+            return
+        }
+        player.seekToNext()
+        if (player.playbackState == STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    internal fun wearPrevious() {
+        if (!::player.isInitialized) return
+        if (WearBridge.watchOutput.value.active) {
+            if (player.hasPreviousMediaItem()) {
+                player.seekToPreviousMediaItem()
+            } else if (player.mediaItemCount > 0) {
+                player.seekTo(player.currentMediaItemIndex.coerceAtLeast(0), 0L)
+            }
+            WearBridge.streamCurrentToWatch(playWhenReady = true, startPositionMs = 0L)
+            return
+        }
+        player.seekToPrevious()
+        if (player.playbackState == STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    internal fun wearAdvanceFromWatchEnd(): Boolean {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return false
+        return when {
+            player.repeatMode == REPEAT_MODE_ONE -> {
+                player.seekTo(player.currentMediaItemIndex.coerceAtLeast(0), 0L)
+                true
+            }
+            player.hasNextMediaItem() -> {
+                player.seekToNextMediaItem()
+                true
+            }
+            player.repeatMode == REPEAT_MODE_ALL -> {
+                player.seekTo(0, 0L)
+                true
+            }
+            else -> false
+        }
+    }
+
+    internal fun wearSeekTo(positionMs: Long) {
+        if (!::player.isInitialized) return
+        val clamped = positionMs.coerceAtLeast(0L)
+        if (WearBridge.watchOutput.value.active) {
+            WearBridge.seekWatchSpeaker(clamped)
+            return
+        }
+        player.seekTo(clamped)
+    }
+
+    internal fun wearPlayQueueIndex(index: Int) {
+        if (!::player.isInitialized || index !in 0 until player.mediaItemCount) return
+        player.seekTo(index, 0L)
+        if (WearBridge.watchOutput.value.active) {
+            WearBridge.streamCurrentToWatch(playWhenReady = true, startPositionMs = 0L)
+        } else {
+            if (player.playbackState == STATE_IDLE) player.prepare()
+            player.play()
+        }
+    }
+
+    internal fun wearToggleShuffle() {
+        if (!::player.isInitialized) return
+        player.shuffleModeEnabled = !player.shuffleModeEnabled
+    }
+
+    internal fun wearCycleRepeatMode() {
+        if (!::player.isInitialized) return
+        player.repeatMode =
+            when (player.repeatMode) {
+                REPEAT_MODE_OFF -> REPEAT_MODE_ALL
+                REPEAT_MODE_ALL -> REPEAT_MODE_ONE
+                else -> REPEAT_MODE_OFF
+            }
+    }
+
+    internal fun wearToggleLike() {
+        toggleLike()
+    }
+
+    internal fun wearSetVolume(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (WearBridge.watchOutput.value.active) {
+            WearBridge.setWatchVolume(clamped)
+            return
+        }
+        if (::audioManager.isInitialized) {
+            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            val target = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
+            runCatching {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            }
+        }
+        notifyWearPlaybackChanged()
+    }
+
+    private fun wearOutputTypeFor(device: AudioDeviceInfo): String =
+        when (device.type) {
+            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> WearProtocol.OUTPUT_PHONE_SPEAKER
+            AudioDeviceInfo.TYPE_WIRED_HEADSET,
+            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, -> WearProtocol.OUTPUT_WIRED
+            AudioDeviceInfo.TYPE_USB_DEVICE,
+            AudioDeviceInfo.TYPE_USB_ACCESSORY,
+            AudioDeviceInfo.TYPE_USB_HEADSET, -> WearProtocol.OUTPUT_USB
+            AudioDeviceInfo.TYPE_HDMI,
+            AudioDeviceInfo.TYPE_HDMI_ARC, -> WearProtocol.OUTPUT_HDMI
+            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            AudioDeviceInfo.TYPE_BLUETOOTH_SCO, -> WearProtocol.OUTPUT_BLUETOOTH
+            else -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                    device.type == AudioDeviceInfo.TYPE_HEARING_AID
+                ) {
+                    WearProtocol.OUTPUT_BLUETOOTH
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                    (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                        device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+                ) {
+                    WearProtocol.OUTPUT_BLUETOOTH
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    device.type == AudioDeviceInfo.TYPE_HDMI_EARC
+                ) {
+                    WearProtocol.OUTPUT_HDMI
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    device.type == AudioDeviceInfo.TYPE_BLE_BROADCAST
+                ) {
+                    WearProtocol.OUTPUT_BLUETOOTH
+                } else {
+                    WearProtocol.OUTPUT_OTHER
+                }
+            }
+        }
+
+    private fun wearEligibleOutputDevices(): List<AudioDeviceInfo> {
+        if (!::audioManager.isInitialized) return emptyList()
+        return audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            .filter { device ->
+                val t = device.type
+                t == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    t == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                    t == AudioDeviceInfo.TYPE_USB_ACCESSORY ||
+                    t == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    t == AudioDeviceInfo.TYPE_HDMI ||
+                    t == AudioDeviceInfo.TYPE_HDMI_ARC ||
+                    t == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && t == AudioDeviceInfo.TYPE_HEARING_AID) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        (t == AudioDeviceInfo.TYPE_BLE_HEADSET || t == AudioDeviceInfo.TYPE_BLE_SPEAKER)) ||
+                    (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        (t == AudioDeviceInfo.TYPE_HDMI_EARC || t == AudioDeviceInfo.TYPE_BLE_BROADCAST))
+            }
+            .distinctBy { it.id }
+    }
+
+    internal fun wearSnapshotOutputs(): List<WearProtocol.OutputRoute> {
+        val watchState = WearBridge.watchOutput.value
+        val devices = wearEligibleOutputDevices()
+        val routes = mutableListOf<WearProtocol.OutputRoute>()
+        val selectedId = preferredWearOutputDeviceId
+        val activeExternal =
+            devices.firstOrNull {
+                val type = wearOutputTypeFor(it)
+                type != WearProtocol.OUTPUT_PHONE_SPEAKER
+            }
+
+        for (device in devices) {
+            val type = wearOutputTypeFor(device)
+            val label = device.productName?.toString()?.takeIf { it.isNotBlank() } ?: when (type) {
+                WearProtocol.OUTPUT_PHONE_SPEAKER -> getString(R.string.wear_phone_speaker)
+                WearProtocol.OUTPUT_WIRED -> getString(R.string.wear_wired_headphones)
+                WearProtocol.OUTPUT_USB -> getString(R.string.wear_usb_audio)
+                WearProtocol.OUTPUT_HDMI -> getString(R.string.wear_hdmi_audio)
+                WearProtocol.OUTPUT_BLUETOOTH -> getString(R.string.wear_bluetooth_audio)
+                else -> getString(R.string.wear_other_output)
+            }
+            val isActive =
+                !watchState.active &&
+                    if (selectedId != null) {
+                        device.id == selectedId
+                    } else if (activeExternal != null) {
+                        device.id == activeExternal.id
+                    } else {
+                        type == WearProtocol.OUTPUT_PHONE_SPEAKER
+                    }
+            routes.add(
+                WearProtocol.OutputRoute(
+                    id = device.id.toString(),
+                    name = label,
+                    type = type,
+                    isActive = isActive,
+                ),
+            )
+        }
+        if (watchState.connected) {
+            routes.add(
+                WearProtocol.OutputRoute(
+                    id = "wear_watch",
+                    name = watchState.watchName.ifBlank { getString(R.string.wear_this_watch) },
+                    type = WearProtocol.OUTPUT_WATCH,
+                    isActive = watchState.active,
+                ),
+            )
+        }
+        return routes
+    }
+
+    internal fun wearSelectOutput(routeId: String) {
+        if (routeId == "wear_watch") {
+            preferredWearOutputDeviceId = null
+            WearBridge.selectWatchOutput()
+            return
+        }
+        val targetDeviceId = routeId.toIntOrNull()
+        val device = targetDeviceId?.let { id -> wearEligibleOutputDevices().firstOrNull { it.id == id } }
+        preferredWearOutputDeviceId = device?.id
+        if (::localPlayer.isInitialized) {
+            runCatching { localPlayer.setPreferredAudioDevice(device) }
+        }
+        WearBridge.leaveWatchOutput(resumePhonePlayback = true)
+    }
+
+    internal fun wearSnapshotState(): WearPlaybackSnapshot? {
+        if (!::player.isInitialized || isGlobalCrossfadePreviewActive() || isOptimisticPlayPending()) {
+            return null
+        }
+        val currentItem = player.currentMediaItem
+        val meta = currentItem?.metadata ?: currentMediaMetadata.value
+        val mediaId = meta?.id ?: currentItem?.mediaId ?: return null
+        val watchState = WearBridge.watchOutput.value
+        val liked =
+            lastObservedWearLiked?.takeIf { it.first == mediaId }?.second
+                ?: currentSong.value?.takeIf { it.song.id == mediaId }?.song?.liked
+                ?: meta?.liked
+                ?: false
+        val artworkUrl =
+            if (BlockedArtwork.isBlocked(mediaId)) {
+                null
+            } else {
+                meta?.thumbnailUrl ?: currentItem?.mediaMetadata?.artworkUri?.toString()
+            }
+        val durationMs =
+            player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+                ?: ((meta?.duration ?: 0).coerceAtLeast(0) * 1000L)
+        val routes = wearSnapshotOutputs()
+        val activeRoute = routes.firstOrNull { it.isActive }
+        val streamVolFraction =
+            if (watchState.active) {
+                watchState.watchVolume
+            } else if (::audioManager.isInitialized) {
+                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+            } else {
+                playerVolume.value.coerceIn(0f, 1f)
+            }
+        val isPlaying =
+            if (watchState.active) {
+                watchState.watchIsPlaying
+            } else {
+                player.isPlaying
+            }
+        val positionMs =
+            if (watchState.active) {
+                watchState.watchPositionMs
+            } else {
+                player.currentPosition.coerceAtLeast(0L)
+            }
+        return WearPlaybackSnapshot(
+            mediaId = mediaId,
+            title = meta?.title ?: currentItem?.mediaMetadata?.title?.toString().orEmpty(),
+            artist =
+                meta?.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() }
+                    ?: currentItem?.mediaMetadata?.artist?.toString().orEmpty(),
+            album = meta?.album?.title ?: currentItem?.mediaMetadata?.albumTitle?.toString().orEmpty(),
+            artworkUrl = artworkUrl,
+            isPlaying = isPlaying,
+            positionMs = positionMs,
+            durationMs = durationMs,
+            speed = player.playbackParameters.speed.takeIf { it > 0f } ?: 1f,
+            shuffleEnabled = player.shuffleModeEnabled,
+            repeatMode = player.repeatMode,
+            liked = liked,
+            volume = streamVolFraction,
+            outputName = activeRoute?.name ?: getString(R.string.wear_phone_speaker),
+            outputType = activeRoute?.type ?: WearProtocol.OUTPUT_PHONE_SPEAKER,
+            watchOutputActive = watchState.active,
+        )
+    }
+
+    internal fun wearSnapshotQueue(): List<WearProtocol.QueueItem> {
+        if (!::player.isInitialized || player.mediaItemCount == 0) return emptyList()
+        val count = player.mediaItemCount
+        val currentIdx = player.currentMediaItemIndex.coerceIn(0, count - 1)
+        val start = (currentIdx - 3).coerceAtLeast(0)
+        val end = (start + WearProtocol.MAX_QUEUE_ITEMS).coerceAtMost(count)
+        return (start until end).map { idx ->
+            val item = player.getMediaItemAt(idx)
+            val meta = item.metadata
+            val durMs = ((meta?.duration ?: 0).coerceAtLeast(0) * 1000L)
+            WearProtocol.QueueItem(
+                index = idx,
+                mediaId = meta?.id ?: item.mediaId,
+                title = meta?.title ?: item.mediaMetadata.title?.toString().orEmpty(),
+                artist =
+                    meta?.artists?.joinToString { it.name }?.takeIf { it.isNotBlank() }
+                        ?: item.mediaMetadata.artist?.toString().orEmpty(),
+                durationMs = durMs,
+                isCurrent = idx == currentIdx,
+            )
+        }
+    }
+
+    internal fun wearStreamMediaToOutput(
+        mediaId: String,
+        uri: Uri,
+        outputStream: java.io.OutputStream,
+        bufferSize: Int = 16 * 1024,
+        isCancelled: () -> Boolean,
+    ) {
+        val dataSource = createDataSourceFactory().createDataSource()
+        val specBuilder = DataSpec.Builder().setUri(uri)
+        if (!mediaId.isLocalMediaId()) {
+            specBuilder.setKey(mediaId)
+        }
+        val spec = specBuilder.build()
+        try {
+            dataSource.open(spec)
+            val buffer = ByteArray(bufferSize)
+            var bytesSinceFlush = 0
+            while (!isCancelled()) {
+                val read = dataSource.read(buffer, 0, buffer.size)
+                if (read == C.RESULT_END_OF_INPUT || read < 0) break
+                if (read > 0) {
+                    outputStream.write(buffer, 0, read)
+                    bytesSinceFlush += read
+                    if (bytesSinceFlush >= bufferSize * 2) {
+                        outputStream.flush()
+                        bytesSinceFlush = 0
+                    }
+                }
+            }
+            outputStream.flush()
+        } finally {
+            runCatching { dataSource.close() }
+            runCatching { outputStream.close() }
+        }
     }
 
     inner class MusicBinder : Binder() {

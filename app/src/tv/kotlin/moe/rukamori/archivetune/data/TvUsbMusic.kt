@@ -1,119 +1,157 @@
 package moe.rukamori.archivetune.data
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.net.Uri
-import moe.rukamori.archivetune.data.DebugLog as Log
-import moe.rukamori.archivetune.data.model.Song
+import android.os.Build
+import android.os.storage.StorageManager
+import android.provider.MediaStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import moe.rukamori.archivetune.ui.tv.data.TvTrack
+import timber.log.Timber
 import java.io.File
-import java.util.Locale
 
-/**
- * Music on USB drives and other mounted storage, which MediaStore on a TV box
- * often does not index. Plugged into [LocalMediaRepository.extraLocalMusic], so
- * the phone's MediaStore scan stays the single source for everything else.
- */
+data class UsbDrive(
+    val name: String,
+    val path: String,
+    val songs: List<TvTrack>,
+)
+
 object TvUsbMusic {
-    private const val TAG = "BitChord"
-    private const val MAX_DEPTH = 4
+    private const val TAG = "JusPlayerTV"
 
     private val audioExtensions = setOf(
-        "mp3", "m4a", "flac", "wav", "ogg", "opus", "aac", "webm", "3gp",
+        "mp3", "m4a", "aac", "flac", "wav", "ogg", "opus", "wma", "alac", "aiff", "dsf", "dff",
     )
 
-    fun install() {
-        LocalMediaRepository.extraLocalMusic = ::withUsbDrives
-    }
+    suspend fun scanUsbDrives(context: Context): List<UsbDrive> = withContext(Dispatchers.IO) {
+        val drives = mutableListOf<UsbDrive>()
+        try {
+            val externalPaths = mutableListOf<Pair<String, String>>()
+            val storageManager = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
 
-    /** [found] (what MediaStore knows) plus any audio files on mounted storage it missed. */
-    private fun withUsbDrives(context: Context, found: List<Song>): List<Song> {
-        val songs = found.toMutableList()
-        val knownPaths = found.mapNotNullTo(mutableSetOf()) { it.localPath }
-
-        runCatching {
-            File("/storage").takeIf { it.isDirectory }?.listFiles()?.forEach { volume ->
-                if (volume.isDirectory && volume.canRead()) {
-                    scan(context, volume, songs, knownPaths, MAX_DEPTH)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && storageManager != null) {
+                storageManager.storageVolumes.forEach { volume ->
+                    if (!volume.isPrimary && volume.isRemovable) {
+                        val dir = volume.directory
+                        if (dir != null && dir.exists() && dir.canRead()) {
+                            val label = volume.getDescription(context) ?: "USB Drive"
+                            externalPaths.add(label to dir.absolutePath)
+                        }
+                    }
                 }
             }
-        }.onFailure { Log.w(TAG, "Failed scanning /storage/ for USB drives: ${it.message}") }
 
-        // Drives the app can reach through its own per-volume directories.
-        runCatching {
-            context.getExternalFilesDirs(null)?.forEach { externalDir ->
-                var root: File = externalDir ?: return@forEach
-                while (root.parentFile != null &&
-                    root.parentFile?.name != "storage" &&
-                    root.parentFile?.name != "Android"
-                ) {
-                    root = root.parentFile ?: break
+            if (externalPaths.isEmpty()) {
+                val storageDir = File("/storage")
+                storageDir.listFiles()?.forEach { child ->
+                    if (child.isDirectory &&
+                        child.name != "emulated" &&
+                        child.name != "self" &&
+                        child.canRead()
+                    ) {
+                        externalPaths.add("USB (${child.name})" to child.absolutePath)
+                    }
                 }
-                if (root.canRead()) scan(context, root, songs, knownPaths, MAX_DEPTH)
             }
+
+            externalPaths.forEach { (name, rootPath) ->
+                val songs = mutableListOf<TvTrack>()
+                val root = File(rootPath)
+                scanDirectory(root, songs)
+                if (songs.isNotEmpty()) {
+                    drives.add(UsbDrive(name = name, path = rootPath, songs = songs))
+                }
+            }
+
+            if (drives.isEmpty()) {
+                val usbViaMediaStore = queryNonPrimaryMediaStore(context)
+                if (usbViaMediaStore.isNotEmpty()) {
+                    drives.add(UsbDrive(name = "External Storage", path = "MediaStore", songs = usbViaMediaStore))
+                }
+            }
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "Failed to scan USB drives")
         }
-
-        return songs.distinctBy { it.localPath ?: it.localUri ?: it.videoId }
+        drives
     }
 
-    private fun scan(
-        context: Context,
-        dir: File,
-        results: MutableList<Song>,
-        knownPaths: MutableSet<String>,
-        maxDepth: Int,
-    ) {
-        if (maxDepth <= 0 || !dir.canRead() || dir.name.startsWith(".")) return
-
-        dir.listFiles()?.forEach { file ->
+    private fun scanDirectory(dir: File, out: MutableList<TvTrack>, depth: Int = 0) {
+        if (depth > 8 || out.size >= 2000) return
+        val files = dir.listFiles() ?: return
+        for (file in files) {
+            if (file.name.startsWith(".")) continue
             if (file.isDirectory) {
-                scan(context, file, results, knownPaths, maxDepth - 1)
-            } else if (file.isFile && file.extension.lowercase(Locale.ROOT) in audioExtensions) {
-                if (knownPaths.add(file.absolutePath)) {
-                    results.add(songFromFile(context, file))
+                scanDirectory(file, out, depth + 1)
+            } else {
+                val ext = file.extension.lowercase()
+                if (ext in audioExtensions) {
+                    val uriString = Uri.fromFile(file).toString()
+                    out.add(
+                        TvTrack(
+                            id = "usb:${uriString.hashCode()}:${file.name}",
+                            title = file.nameWithoutExtension,
+                            artist = file.parentFile?.name ?: "USB Audio",
+                            artworkUrl = null,
+                            albumTitle = "USB Storage",
+                        ),
+                    )
                 }
             }
         }
     }
 
-    private fun songFromFile(context: Context, file: File): Song {
-        val uri = Uri.fromFile(file).toString()
-        var title = file.nameWithoutExtension
-        var artist = "Unknown Artist"
-        var albumName: String? = null
-        var durationText: String? = null
-
-        runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                retriever.setDataSource(context, Uri.parse(uri))
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                    ?.takeIf { it.isNotBlank() }?.let { title = it }
-                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                    ?.takeIf { it.isNotBlank() }?.let { artist = it }
-                albumName = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                    ?.takeUnless { it.isBlank() || it == "<unknown>" }
-                durationText = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    ?.toLongOrNull()?.takeIf { it > 0 }?.let(::formatDuration)
-            } finally {
-                retriever.release()
+    private fun queryNonPrimaryMediaStore(context: Context): List<TvTrack> {
+        val result = mutableListOf<TvTrack>()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return result
+        try {
+            val resolver = context.contentResolver
+            val volumeNames = MediaStore.getExternalVolumeNames(context)
+            for (vol in volumeNames) {
+                if (vol == MediaStore.VOLUME_EXTERNAL_PRIMARY) continue
+                val collection = MediaStore.Audio.Media.getContentUri(vol)
+                val projection = arrayOf(
+                    MediaStore.Audio.Media._ID,
+                    MediaStore.Audio.Media.TITLE,
+                    MediaStore.Audio.Media.ARTIST,
+                    MediaStore.Audio.Media.ALBUM,
+                    MediaStore.Audio.Media.DURATION,
+                )
+                resolver.query(
+                    collection,
+                    projection,
+                    "${MediaStore.Audio.Media.IS_MUSIC} != 0",
+                    null,
+                    "${MediaStore.Audio.Media.TITLE} ASC",
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
+                    val titleCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE)
+                    val artistCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ARTIST)
+                    val albumCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.ALBUM)
+                    val durCol = cursor.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getLong(idCol)
+                        val title = cursor.getString(titleCol) ?: "Unknown Track"
+                        val artist = cursor.getString(artistCol) ?: "Unknown Artist"
+                        val album = cursor.getString(albumCol)
+                        val durationSec = (cursor.getLong(durCol) / 1000L).toInt()
+                        val uri = Uri.withAppendedPath(collection, id.toString())
+                        result.add(
+                            TvTrack(
+                                id = "usb:$uri",
+                                title = title,
+                                artist = artist,
+                                artworkUrl = null,
+                                albumTitle = album,
+                                durationSec = durationSec,
+                            ),
+                        )
+                    }
+                }
             }
+        } catch (e: Exception) {
+            Timber.tag(TAG).e(e, "MediaStore USB query error")
         }
-
-        return Song(
-            videoId = uri,
-            title = title,
-            thumbnailUrl = null,
-            artist = artist,
-            durationText = durationText,
-            albumName = albumName,
-            localUri = uri,
-            localPath = file.absolutePath,
-            fromAutoplay = false,
-        )
-    }
-
-    private fun formatDuration(ms: Long): String {
-        val totalSecs = ms / 1000
-        return String.format(Locale.ROOT, "%d:%02d", totalSecs / 60, totalSecs % 60)
+        return result
     }
 }

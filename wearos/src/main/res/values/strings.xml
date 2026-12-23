@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">JusPlayer</string>
+    <string name="connecting">Connecting…</string>
+    <string name="no_phone_title">Phone not connected</string>
+    <string name="no_phone_body">Open JusPlayer on your phone nearby, or switch to Standalone Mode.</string>
+    <string name="retry">Retry</string>
+    <string name="nothing_playing">Nothing playing</string>
+    <string name="nothing_playing_body">Start a song in JusPlayer on your phone, or play standalone.</string>
+    <string name="resume">Resume phone</string>
+    <string name="use_standalone">Standalone mode</string>
+    <string name="use_phone_remote">Phone remote</string>
+    <string name="mode_phone_badge">Phone</string>
+    <string name="mode_standalone_badge">Watch</string>
+    <string name="mode_section_title">Playback Mode</string>
+    <string name="mode_phone_title">Phone Control</string>
+    <string name="mode_phone_sub">Primary • Remote &amp; watch speaker</string>
+    <string name="mode_standalone_title">Standalone Player</string>
+    <string name="mode_standalone_sub">Secondary • Stream directly on watch</string>
+
+    <string name="up_next">Up Next</string>
+    <string name="queue_empty">Nothing up next</string>
+    <string name="loading">Loading…</string>
+    <string name="playing_now">Now Playing</string>
+    <string name="more">More</string>
+    <string name="search_music">Search Music</string>
+    <string name="search_hint">Song, artist, or album</string>
+    <string name="search_empty_hint">Tap Search Music to find &amp; play tracks independently on your watch.</string>
+    <string name="searching">Searching…</string>
+    <string name="search_no_results">No results found</string>
+    <string name="loading_stream">Loading audio…</string>
+
+    <string name="shuffle">Shuffle</string>
+    <string name="repeat">Repeat</string>
+    <string name="repeat_off">Off</string>
+    <string name="repeat_all">All</string>
+    <string name="repeat_one">One</string>
+    <string name="on">On</string>
+    <string name="off">Off</string>
+    <string name="love">Like</string>
+    <string name="loved">Liked</string>
+    <string name="volume">Volume</string>
+    <string name="on_phone">On phone</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="next">Next</string>
+    <string name="previous">Previous</string>
+
+    <string name="output">Audio Output</string>
+    <string name="this_watch">This watch</string>
+    <string name="watch_speaker">Watch speaker / headphones</string>
+    <string name="on_phone_output">On phone</string>
+    <string name="phone_speaker">Phone speaker</string>
+    <string name="wired_headphones">Wired headphones</string>
+    <string name="usb_audio">USB audio</string>
+    <string name="hdmi">HDMI audio</string>
+    <string name="bluetooth_audio">Bluetooth</string>
+    <string name="other_output">Other output</string>
+    <string name="moving_to_watch">Streaming to watch…</string>
+
+    <string name="playback_channel">Playback</string>
+    <string name="update_channel">Updates</string>
+    <string name="update_ready">JusPlayer update ready</string>
+    <string name="update_tap">Tap to install the update from your phone.</string>
+</resources>

@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Watch
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
@@ -74,6 +76,24 @@ fun IntegrationScreen(navController: NavController, highlight: String? = null) {
                             navController.navigate("settings/discord")
                         },
                     )
+                }
+                if (moe.rukamori.archivetune.BuildConfig.DEVICE == "mobile") {
+                    item {
+                        PreferenceEntry(
+                            title = { Text(stringResource(R.string.wear_os_companion)) },
+                            highlightKey = "wear_os_companion",
+                            description = stringResource(R.string.wear_os_companion_summary),
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.Watch,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = {
+                                navController.navigate("settings/wearos")
+                            },
+                        )
+                    }
                 }
             }
 

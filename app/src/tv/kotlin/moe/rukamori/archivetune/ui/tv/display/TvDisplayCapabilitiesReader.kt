@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.display
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import android.os.Build
 import android.view.Display

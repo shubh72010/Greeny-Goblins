@@ -58,6 +58,7 @@ fun includeIfPresent(path: String) {
 }
 
 include(":app")
+include(":wearos")
 includeIfPresent(":core")
 includeIfPresent(":lyrics:kugou")
 includeIfPresent(":lyrics:lrclib")

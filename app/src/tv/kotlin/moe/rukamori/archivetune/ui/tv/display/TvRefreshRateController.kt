@@ -1,163 +1,95 @@
 package moe.rukamori.archivetune.ui.tv.display
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import android.app.Activity
-import android.content.Context
-import android.hardware.display.DisplayManager
 import android.os.Build
-import android.util.Log
 import android.view.Display
-import android.view.Surface
-import android.view.WindowManager
-import moe.rukamori.archivetune.data.settings.AppSettings
-import moe.rukamori.archivetune.data.settings.TvSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import timber.log.Timber
+import kotlin.math.abs
 
+/**
+ * Coordinates TV display refresh-rate selection driven by JusPlayer Android's DataStore preference.
+ */
 object TvRefreshRateController {
+    private const val TAG = "TvRefreshRate"
 
-    private const val TAG = "TvRefreshRateController"
+    private val _capabilities = MutableStateFlow<TvDisplayCapabilities?>(null)
+    val capabilities: StateFlow<TvDisplayCapabilities?> = _capabilities.asStateFlow()
 
-    private val _capabilities = MutableStateFlow(TvDisplayCapabilities())
-    val capabilities: StateFlow<TvDisplayCapabilities> = _capabilities.asStateFlow()
+    private var forceHighRefreshRate: Boolean = false
 
-    private val _preference = MutableStateFlow(TvRefreshRatePreference.SYSTEM_AUTO)
-    val preference: StateFlow<TvRefreshRatePreference> = _preference.asStateFlow()
+    fun refreshCapabilities(activity: Activity) {
+        val display = currentDisplay(activity)
+        _capabilities.value = TvDisplayCapabilitiesReader.readCapabilities(display)
+    }
 
-    private var displayManager: DisplayManager? = null
-    private var displayListener: DisplayManager.DisplayListener? = null
+    fun applyPreference(activity: Activity, highRefreshRate: Boolean) {
+        forceHighRefreshRate = highRefreshRate
+        val pref = if (highRefreshRate) TvRefreshRatePreference.ULTRA_120 else TvRefreshRatePreference.SYSTEM_AUTO
+        apply(activity, pref, targetVideoFps = null)
+    }
 
-    fun attach(activity: Activity) {
-        val dm = activity.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
-        displayManager = dm
+    fun matchMediaFrameRate(activity: Activity, videoFps: Float?) {
+        val pref = if (forceHighRefreshRate) TvRefreshRatePreference.ULTRA_120 else TvRefreshRatePreference.SYSTEM_AUTO
+        apply(activity, pref, videoFps)
+    }
 
-        val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+    fun resetToDefault(activity: Activity) {
+        forceHighRefreshRate = false
+        apply(activity, TvRefreshRatePreference.SMOOTH_60, targetVideoFps = null)
+    }
+
+    private fun currentDisplay(activity: Activity): Display? =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             activity.display
         } else {
             @Suppress("DEPRECATION")
             activity.windowManager.defaultDisplay
         }
 
-        updateCapabilities(display)
-
-        // Read stored preference
-        val stored = TvSettings.tvRefreshRate.value
-        val pref = TvRefreshRatePreference.fromString(stored)
-        _preference.value = pref
-        applyToWindow(activity, pref)
-
-        val listener = object : DisplayManager.DisplayListener {
-            override fun onDisplayAdded(displayId: Int) {}
-            override fun onDisplayRemoved(displayId: Int) {}
-            override fun onDisplayChanged(displayId: Int) {
-                if (displayId == display?.displayId) {
-                    updateCapabilities(display)
-                    applyToWindow(activity, _preference.value)
-                }
-            }
-        }
-        displayListener = listener
-        dm?.registerDisplayListener(listener, null)
-    }
-
-    fun detach() {
-        displayListener?.let { displayManager?.unregisterDisplayListener(it) }
-        displayListener = null
-        displayManager = null
-    }
-
-    fun updateCapabilities(display: Display?) {
+    private fun apply(
+        activity: Activity,
+        preference: TvRefreshRatePreference,
+        targetVideoFps: Float?,
+    ) {
+        val display = currentDisplay(activity) ?: return
         val caps = TvDisplayCapabilitiesReader.readCapabilities(display)
         _capabilities.value = caps
-        Log.d(TAG, "Active TV Display: ${caps.currentPhysicalWidth}x${caps.currentPhysicalHeight} @ ${caps.actualRefreshRateHz} Hz (120Hz Supported: ${caps.is120HzSupported})")
-    }
 
-    fun setPreference(activity: Activity, preference: TvRefreshRatePreference) {
-        _preference.value = preference
-        TvSettings.setTvRefreshRate(preference.name)
-        applyToWindow(activity, preference)
-    }
-
-    private fun applyToWindow(activity: Activity, pref: TvRefreshRatePreference) {
-        try {
-            val window = activity.window ?: return
-            val lp = window.attributes ?: WindowManager.LayoutParams()
-            val caps = _capabilities.value
-
-            // Find best matching mode or scan all supported modes for >=119Hz
-            val targetModeId = when (pref) {
-                TvRefreshRatePreference.SYSTEM_AUTO -> 0
-                TvRefreshRatePreference.SMOOTH_60 -> caps.compatible60ModeId ?: 0
-                TvRefreshRatePreference.ULTRA_120 -> {
-                    caps.compatible120ModeId
-                        ?: caps.supportedModes.firstOrNull { it.refreshRate >= 119.0f }?.id
-                        ?: 0
-                }
-            }
-
-            lp.preferredDisplayModeId = targetModeId
-
-            // Legacy direct refresh rate override (API 23+)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                when (pref) {
-                    TvRefreshRatePreference.ULTRA_120 -> {
-                        @Suppress("DEPRECATION")
-                        lp.preferredRefreshRate = 120.0f
-                    }
-                    TvRefreshRatePreference.SMOOTH_60 -> {
-                        @Suppress("DEPRECATION")
-                        lp.preferredRefreshRate = 60.0f
-                    }
-                    TvRefreshRatePreference.SYSTEM_AUTO -> {
-                        @Suppress("DEPRECATION")
-                        lp.preferredRefreshRate = 0.0f
-                    }
-                }
-            }
-
-            // Modern Android R (API 30+) display refresh rate bounds via reflection for universal SDK compatibility
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val (minR, maxR) = when (pref) {
-                    TvRefreshRatePreference.ULTRA_120 -> 120.0f to 120.0f
-                    TvRefreshRatePreference.SMOOTH_60 -> 60.0f to 60.0f
-                    TvRefreshRatePreference.SYSTEM_AUTO -> 0.0f to 0.0f
-                }
-                try {
-                    lp.javaClass.getField("preferredMinDisplayRefreshRate").setFloat(lp, minR)
-                    lp.javaClass.getField("preferredMaxDisplayRefreshRate").setFloat(lp, maxR)
-                } catch (_: Throwable) {}
-            }
-
-            window.attributes = lp
-
-            // Android S (API 31+) surface frame rate request for ultra-smooth 120fps Compose rendering
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                try {
-                    val frameRate = when (pref) {
-                        TvRefreshRatePreference.ULTRA_120 -> 120.0f
-                        TvRefreshRatePreference.SMOOTH_60 -> 60.0f
-                        TvRefreshRatePreference.SYSTEM_AUTO -> 0.0f
-                    }
-                    if (frameRate > 0f) {
-                        val rootCtrl = window.decorView.rootSurfaceControl
-                        if (rootCtrl != null) {
-                            val setFrameRateMethod = rootCtrl.javaClass.methods.firstOrNull {
-                                it.name == "setFrameRate" && it.parameterTypes.size == 3
-                            }
-                            setFrameRateMethod?.invoke(rootCtrl, frameRate, 0, 1)
-                        }
-                    }
-                } catch (t: Throwable) {
-                    Log.w(TAG, "RootSurfaceControl.setFrameRate failed", t)
-                }
-            }
-
-            Log.d(TAG, "Applied display settings: preferredDisplayModeId=$targetModeId, pref=$pref")
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to apply display mode to window", e)
+        val sameResModes = caps.supportedModes.filter {
+            it.physicalWidth == caps.currentPhysicalWidth && it.physicalHeight == caps.currentPhysicalHeight
         }
+
+        val targetModeId = when (preference) {
+            TvRefreshRatePreference.ULTRA_120 -> caps.compatible120ModeId ?: sameResModes.maxByOrNull { it.refreshRate }?.id
+            TvRefreshRatePreference.SMOOTH_60 -> caps.compatible60ModeId
+            TvRefreshRatePreference.SYSTEM_AUTO -> {
+                if (targetVideoFps != null && targetVideoFps > 0f) {
+                    sameResModes.closestTo(targetVideoFps, 0.5f)?.id
+                        ?: sameResModes.closestTo(targetVideoFps * 2f, 0.5f)?.id
+                } else {
+                    null
+                }
+            }
+        } ?: return
+
+        if (targetModeId != caps.currentModeId) {
+            val lp = activity.window.attributes
+            if (lp.preferredDisplayModeId != targetModeId) {
+                lp.preferredDisplayModeId = targetModeId
+                activity.window.attributes = lp
+                Timber.tag(TAG).d("Switched TV display mode to id=%d", targetModeId)
+            }
+        }
+    }
+
+    private fun List<TvDisplayMode>.closestTo(targetHz: Float, tolerance: Float): TvDisplayMode? =
+        filter { abs(it.refreshRate - targetHz) <= tolerance }
+            .minByOrNull { abs(it.refreshRate - targetHz) }
+
+    fun onDisplayChanged(activity: Activity, @Suppress("UNUSED_PARAMETER") display: Display?) {
+        refreshCapabilities(activity)
     }
 }

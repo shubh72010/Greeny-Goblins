@@ -695,7 +695,7 @@
     <string name="restore_success">Backup restored successfully</string>
     <string name="restore_failed">Failed to restore backup</string>
     <string name="discord_integration">Discord Integration</string>
-    <string name="account_integrations_summary">Discord, Last.fm, Libre.fm, ListenBrainz</string>
+    <string name="account_integrations_summary">Discord, Last.fm, Libre.fm, ListenBrainz, Wear OS</string>
     <string name="discord_login_description">Connect your Discord account with OAuth so JusPlayer can publish Rich Presence.</string>
     <string name="discord_open_authorization">Open Discord authorization</string>
     <string name="discord_waiting_for_authorization">Waiting for Discord authorization...</string>
@@ -1174,5 +1174,42 @@
     <string name="hyprmix_score">score %1$s</string>
     <string name="hyprmix_last_played">last %1$d d ago</string>
     <string name="hyprmix_learned_from">learned from %1$d skips</string>
+
+    <!-- Wear OS companion -->
+    <string name="wear_os_companion">Wear OS</string>
+    <string name="wear_os_companion_summary">Control playback on watch, watch speaker output &amp; companion setup</string>
+    <string name="wear_os_unavailable_title">Wear OS companion unavailable</string>
+    <string name="wear_os_unavailable_description">Watch syncing uses Google Play Services Wearable in the GMS mobile build. You can still use Standalone Mode independently on your watch.</string>
+    <string name="wear_playback_output">Watch playback output</string>
+    <string name="wear_play_on_watch">Play on watch</string>
+    <string name="wear_play_on_watch_desc">Stream audio from your phone directly to your watch speaker or watch headphones</string>
+    <string name="wear_streaming_to_watch">Streaming audio to watch…</string>
+    <string name="wear_no_watch_connected">No paired watch connected</string>
+    <string name="wear_watch_volume_value">Watch volume: %1$d%%</string>
+    <string name="wear_paired_watches">Paired watches</string>
+    <string name="wear_refresh_watches">Refresh watches</string>
+    <string name="wear_searching_watches">Checking connected watches…</string>
+    <string name="wear_refresh_watches_desc">Scan for watches connected via Wear OS</string>
+    <string name="wear_no_watch_hint">Pair a Wear OS watch with this phone in Google Wear OS / companion app, then tap Refresh.</string>
+    <string name="wear_status_nearby">Connected nearby</string>
+    <string name="wear_status_cloud">Connected via cloud</string>
+    <string name="wear_companion_installed">Installed</string>
+    <string name="wear_open_app">Open</string>
+    <string name="wear_play_store">Install</string>
+    <string name="wear_send_apk">Send APK</string>
+    <string name="wear_sending_apk">Sending APK to watch (%1$d%%)…</string>
+    <string name="wear_apk_sent">APK sent to watch. Check your watch notification to finish installing.</string>
+    <string name="wear_modes_overview_title">Watch modes</string>
+    <string name="wear_primary_mode_title">Primary: Music control</string>
+    <string name="wear_primary_mode_desc">Full remote control, live artwork, queue switching, volume, and watch-speaker playback from your phone</string>
+    <string name="wear_secondary_mode_title">Secondary: Standalone player</string>
+    <string name="wear_secondary_mode_desc">Search and stream YouTube Music directly on the watch over Wi-Fi/LTE without your phone</string>
+    <string name="wear_this_watch">This watch</string>
+    <string name="wear_phone_speaker">Phone speaker</string>
+    <string name="wear_wired_headphones">Wired headphones</string>
+    <string name="wear_usb_audio">USB audio</string>
+    <string name="wear_hdmi_audio">HDMI audio</string>
+    <string name="wear_bluetooth_audio">Bluetooth audio</string>
+    <string name="wear_other_output">Other output</string>
 
 </resources>

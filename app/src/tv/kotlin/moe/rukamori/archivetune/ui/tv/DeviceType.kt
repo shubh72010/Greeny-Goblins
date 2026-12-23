@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import android.app.ActivityManager
 import android.app.UiModeManager

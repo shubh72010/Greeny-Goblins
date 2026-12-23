@@ -484,6 +484,13 @@ fun NavGraphBuilder.navigationBuilder(
         arguments = listOf(navArgument("highlight") { type = NavType.StringType; nullable = true; defaultValue = null }),
     ) { backStackEntry -> DiscordSettings(navController, highlight = backStackEntry.arguments?.getString("highlight")) }
     composable(
+        route = "settings/wearos?highlight={highlight}",
+        arguments = listOf(navArgument("highlight") { type = NavType.StringType; nullable = true; defaultValue = null }),
+    ) { backStackEntry ->
+        moe.rukamori.archivetune.ui.screens.settings
+            .WearOsSettings(navController, highlight = backStackEntry.arguments?.getString("highlight"))
+    }
+    composable(
         route = "settings/integration?highlight={highlight}",
         arguments = listOf(navArgument("highlight") { type = NavType.StringType; nullable = true; defaultValue = null }),
     ) { backStackEntry -> IntegrationScreen(navController, highlight = backStackEntry.arguments?.getString("highlight")) }

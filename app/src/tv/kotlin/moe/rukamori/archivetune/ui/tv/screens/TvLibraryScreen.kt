@@ -1,304 +1,345 @@
 package moe.rukamori.archivetune.ui.tv.screens
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Usb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.media3.session.MediaController
-import moe.rukamori.archivetune.data.model.BrowseType
-import moe.rukamori.archivetune.data.model.HomeShelf
-import moe.rukamori.archivetune.data.model.Song
-import moe.rukamori.archivetune.data.model.UiState
-import moe.rukamori.archivetune.playback.PlayerState
-import moe.rukamori.archivetune.playback.playSongs
-import moe.rukamori.archivetune.ui.MainViewModel
-import moe.rukamori.archivetune.ui.tv.components.TvActivityIndicator
+import androidx.core.content.ContextCompat
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import kotlinx.coroutines.launch
+import moe.rukamori.archivetune.LocalDatabase
+import moe.rukamori.archivetune.LocalPlayerConnection
+import moe.rukamori.archivetune.constants.SongFilter
+import moe.rukamori.archivetune.data.TvUsbMusic
+import moe.rukamori.archivetune.data.UsbDrive
 import moe.rukamori.archivetune.ui.tv.components.TvButton
-import moe.rukamori.archivetune.ui.tv.components.TvChromePinned
+import moe.rukamori.archivetune.ui.tv.components.TvChromeScrollEffect
 import moe.rukamori.archivetune.ui.tv.components.TvEmptyState
-import moe.rukamori.archivetune.ui.tv.components.TvErrorState
-import moe.rukamori.archivetune.ui.tv.components.TvListRow
 import moe.rukamori.archivetune.ui.tv.components.TvLockup
+import moe.rukamori.archivetune.ui.tv.components.TvSegmented
+import moe.rukamori.archivetune.ui.tv.components.TvShelfTitle
 import moe.rukamori.archivetune.ui.tv.components.TvSongRow
+import moe.rukamori.archivetune.ui.tv.data.TvBrowseCard
+import moe.rukamori.archivetune.ui.tv.data.TvBrowseType
+import moe.rukamori.archivetune.ui.tv.data.TvTrack
+import moe.rukamori.archivetune.ui.tv.data.playTracks
+import moe.rukamori.archivetune.ui.tv.data.toTvBrowseCard
+import moe.rukamori.archivetune.ui.tv.data.toTvTrack
 import moe.rukamori.archivetune.ui.tv.dialogs.TvSongMenu
 import moe.rukamori.archivetune.ui.tv.theme.TvDimensions
-import moe.rukamori.archivetune.ui.tv.theme.TvGlass
-import kotlinx.coroutines.launch
+import moe.rukamori.archivetune.viewmodels.LibraryAlbumsViewModel
+import moe.rukamori.archivetune.viewmodels.LibraryArtistsViewModel
+import moe.rukamori.archivetune.viewmodels.LibraryPlaylistsViewModel
+import moe.rukamori.archivetune.viewmodels.LibrarySongsViewModel
+import moe.rukamori.archivetune.viewmodels.LocalSongsViewModel
 
-/** One entry in Library's sidebar. [key] survives the library reloading under it. */
-private sealed class LibraryCategory(val key: String, val title: String) {
-    data object RecentlyPlayed : LibraryCategory("recent", "Recently Played")
-    data object Liked : LibraryCategory("liked", "Liked Songs")
-    data object Songs : LibraryCategory("songs", "Songs")
-    class Collection(val shelf: HomeShelf) : LibraryCategory("shelf:${shelf.title}", shelf.title)
+private enum class TvLibrarySection(val label: String) {
+    SONGS("Songs"),
+    PLAYLISTS("Playlists"),
+    ALBUMS("Albums"),
+    ARTISTS("Artists"),
+    LOCAL("Local & USB"),
 }
 
-/**
- * Library, as Apple Music lays it out on tvOS: categories down the left, the
- * focused one's contents on the right. The sidebar follows focus, so moving
- * down it previews each category; Downloaded and On This Device open pages.
- */
 @Composable
 fun TvLibraryScreen(
-    viewModel: MainViewModel,
-    mediaController: MediaController?,
-    playerState: PlayerState,
-    onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
+    onNavigateToDetail: (browseId: String, title: String, subtitle: String, artworkUrl: String?, type: TvBrowseType) -> Unit,
     onNavigateToNowPlaying: () -> Unit,
-    onOpenAccount: () -> Unit,
     modifier: Modifier = Modifier,
+    songsVm: LibrarySongsViewModel = hiltViewModel(),
+    playlistsVm: LibraryPlaylistsViewModel = hiltViewModel(),
+    albumsVm: LibraryAlbumsViewModel = hiltViewModel(),
+    artistsVm: LibraryArtistsViewModel = hiltViewModel(),
+    localSongsVm: LocalSongsViewModel = hiltViewModel(),
 ) {
-    TvChromePinned()
-    val signedIn by viewModel.signedIn.collectAsState()
-    val libraryState by viewModel.library.collectAsState()
-    val library = (libraryState as? UiState.Success)?.data
+    val context = LocalContext.current
+    val playerConnection = LocalPlayerConnection.current
+    val database = LocalDatabase.current
+
+    val songs by songsVm.allSongs.collectAsState()
+    val playlists by playlistsVm.allPlaylists.collectAsState()
+    val albums by albumsVm.allAlbums.collectAsState()
+    val artists by artistsVm.allArtists.collectAsState()
+    val localSongs by localSongsVm.songs.collectAsState()
+    val currentMedia by (playerConnection?.mediaMetadata ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) })
+        .collectAsState()
+    val isPlaying by (playerConnection?.isPlaying ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) })
+        .collectAsState()
+
+    var selectedTab by remember { mutableIntStateOf(0) }
+    var usbDrives by remember { mutableStateOf<List<UsbDrive>>(emptyList()) }
+    var menuTrack by remember { mutableStateOf<TvTrack?>(null) }
     val scope = rememberCoroutineScope()
-    var menuSong by remember { mutableStateOf<Song?>(null) }
 
-    val categories = remember(library, signedIn) {
-        buildList {
-            add(LibraryCategory.RecentlyPlayed)
-            if (signedIn && library != null) {
-                if (library.likedSongs.isNotEmpty()) add(LibraryCategory.Liked)
-                if (library.librarySongs.isNotEmpty()) add(LibraryCategory.Songs)
-                library.shelves.filter { it.items.isNotEmpty() }.forEach { add(LibraryCategory.Collection(it)) }
-            }
+    val readPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        Manifest.permission.READ_MEDIA_AUDIO
+    } else {
+        Manifest.permission.READ_EXTERNAL_STORAGE
+    }
+    val permLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            localSongsVm.scanDevice()
+            scope.launch { usbDrives = TvUsbMusic.scanUsbDrives(context) }
         }
     }
-    var selectedKey by rememberSaveable { mutableStateOf(LibraryCategory.RecentlyPlayed.key) }
-    val selected = categories.firstOrNull { it.key == selectedKey } ?: categories.first()
 
-    val play: (List<Song>, Int) -> Unit = { songs, index ->
-        scope.launch { mediaController?.playSongs(songs, index) }
-        onNavigateToNowPlaying()
-    }
-
-    Row(
-        modifier = modifier
-            .fillMaxSize()
-            .padding(top = TvDimensions.ContentTop),
-    ) {
-        LazyColumn(
-            modifier = Modifier
-                .width(240.dp)
-                .fillMaxHeight(),
-            contentPadding = PaddingValues(start = TvDimensions.SafeMarginHorizontal - 10.dp, end = 6.dp, bottom = 32.dp, top = 5.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
-        ) {
-            items(categories, key = { it.key }) { category ->
-                TvListRow(
-                    title = category.title,
-                    resting = if (category.key == selected.key) Color.White.copy(alpha = 0.12f) else Color.Transparent,
-                    onFocused = { selectedKey = category.key },
-                    onClick = { selectedKey = category.key },
-                )
-            }
-            item(key = "downloads") {
-                TvListRow(
-                    title = "Downloaded",
-                    resting = Color.Transparent,
-                    trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    onClick = { onNavigateToDetail("local:downloads", "Downloaded", "", null, BrowseType.PLAYLIST) },
-                )
-            }
-            item(key = "device") {
-                TvListRow(
-                    title = "On This Device",
-                    resting = Color.Transparent,
-                    trailingIcon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                    onClick = { onNavigateToDetail("local:all", "On This Device", "", null, BrowseType.PLAYLIST) },
-                )
-            }
-            if (!signedIn) {
-                item(key = "signin") {
-                    TvListRow(
-                        title = "Sign In…",
-                        resting = Color.Transparent,
-                        onClick = onOpenAccount,
-                    )
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-        ) {
-            when (selected) {
-                LibraryCategory.RecentlyPlayed -> TvRecentlyPlayed(
-                    viewModel = viewModel,
-                    playingId = playerState.song?.videoId,
-                    isPlaying = playerState.isPlaying,
-                    onPlay = play,
-                    onSongMenu = { menuSong = it },
-                )
-                LibraryCategory.Liked -> TvLibrarySongs(
-                    songs = library?.likedSongs.orEmpty(),
-                    playingId = playerState.song?.videoId,
-                    isPlaying = playerState.isPlaying,
-                    onPlay = play,
-                    onSongMenu = { menuSong = it },
-                )
-                LibraryCategory.Songs -> TvLibrarySongs(
-                    songs = library?.librarySongs.orEmpty(),
-                    playingId = playerState.song?.videoId,
-                    isPlaying = playerState.isPlaying,
-                    onPlay = play,
-                    onSongMenu = { menuSong = it },
-                )
-                is LibraryCategory.Collection -> TvLibraryGrid(
-                    shelf = selected.shelf,
-                    onPlaySong = { play(listOf(it), 0) },
-                    onNavigateToDetail = onNavigateToDetail,
-                )
-            }
-
-            if (signedIn && selected == LibraryCategory.RecentlyPlayed) {
-                when (val state = libraryState) {
-                    is UiState.Error -> TvLibraryBanner(message = state.message, onRetry = { viewModel.loadLibrary() })
-                    else -> Unit
-                }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab == TvLibrarySection.LOCAL.ordinal) {
+            if (ContextCompat.checkSelfPermission(context, readPerm) == PackageManager.PERMISSION_GRANTED) {
+                usbDrives = TvUsbMusic.scanUsbDrives(context)
             }
         }
     }
 
-    menuSong?.let { song ->
+    menuTrack?.let { target ->
         TvSongMenu(
-            song = song,
-            viewModel = viewModel,
-            mediaController = mediaController,
+            track = target,
+            playerConnection = playerConnection,
+            database = database,
             onNavigateToDetail = onNavigateToDetail,
-            onDismiss = { menuSong = null },
+            onDismiss = { menuTrack = null },
         )
     }
-}
 
-@Composable
-private fun TvRecentlyPlayed(
-    viewModel: MainViewModel,
-    playingId: String?,
-    isPlaying: Boolean,
-    onPlay: (List<Song>, Int) -> Unit,
-    onSongMenu: (Song) -> Unit,
-) {
-    LaunchedEffect(Unit) { viewModel.loadHistory() }
-    val history by viewModel.history.collectAsState()
-    when (val state = history) {
-        UiState.Loading -> TvPaneLoading()
-        is UiState.Error -> TvErrorState(message = state.message, onRetry = { viewModel.loadHistory() })
-        is UiState.Success -> if (state.data.isEmpty()) {
-            TvEmptyState(title = "Nothing Played Yet", message = "Songs you play show up here.")
-        } else {
-            TvLibrarySongs(state.data, playingId, isPlaying, onPlay, onSongMenu)
-        }
-    }
-}
+    val section = TvLibrarySection.entries[selectedTab]
+    val listState = rememberLazyListState()
+    TvChromeScrollEffect(listState)
 
-@Composable
-private fun TvLibrarySongs(
-    songs: List<Song>,
-    playingId: String?,
-    isPlaying: Boolean,
-    onPlay: (List<Song>, Int) -> Unit,
-    onSongMenu: (Song) -> Unit,
-) {
-    if (songs.isEmpty()) {
-        TvEmptyState(title = "No Songs", message = "There's nothing here yet.")
-        return
-    }
+    val songTracks = remember(songs) { songs.map { it.toTvTrack() } }
+    val localTracks = remember(localSongs) { localSongs.map { it.toTvTrack() } }
+
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = TvDimensions.SafeMarginHorizontal, top = 5.dp, bottom = 38.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        state = listState,
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(top = TvDimensions.ContentTop, bottom = 45.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        itemsIndexed(songs, key = { index, song -> "${song.videoId}#$index" }) { index, song ->
-            TvSongRow(
-                song = song,
-                isCurrent = song.videoId == playingId,
-                isPlaying = isPlaying,
-                showArtwork = true,
-                onClick = { onPlay(songs, index) },
-                onLongClick = { onSongMenu(song) },
-            )
+        item(key = "library-tabs") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = TvDimensions.SafeMarginHorizontal),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                TvSegmented(
+                    options = TvLibrarySection.entries.map { it.label },
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                )
+                TvButton(
+                    text = if (section == TvLibrarySection.LOCAL) "Scan Device & USB" else "Sync",
+                    icon = if (section == TvLibrarySection.LOCAL) Icons.Rounded.Usb else Icons.Rounded.Refresh,
+                    onClick = {
+                        when (section) {
+                            TvLibrarySection.SONGS -> songsVm.refresh(SongFilter.LIKED)
+                            TvLibrarySection.PLAYLISTS -> playlistsVm.sync()
+                            TvLibrarySection.ALBUMS -> albumsVm.sync()
+                            TvLibrarySection.ARTISTS -> artistsVm.sync()
+                            TvLibrarySection.LOCAL -> {
+                                if (ContextCompat.checkSelfPermission(context, readPerm) == PackageManager.PERMISSION_GRANTED) {
+                                    localSongsVm.scanDevice()
+                                    scope.launch { usbDrives = TvUsbMusic.scanUsbDrives(context) }
+                                } else {
+                                    permLauncher.launch(readPerm)
+                                }
+                            }
+                        }
+                    },
+                )
+            }
+        }
+
+        when (section) {
+            TvLibrarySection.SONGS -> {
+                if (songTracks.isEmpty()) {
+                    item(key = "empty-songs") {
+                        TvEmptyState(title = "No songs in library", message = "Like or save tracks to see them here.")
+                    }
+                } else {
+                    itemsIndexed(songTracks, key = { idx, t -> "song:$idx:${t.id}" }) { index, track ->
+                        TvSongRow(
+                            song = track,
+                            number = index + 1,
+                            showArtwork = true,
+                            isCurrent = currentMedia?.id == track.id,
+                            isPlaying = isPlaying && currentMedia?.id == track.id,
+                            modifier = Modifier.padding(horizontal = TvDimensions.SafeMarginHorizontal),
+                            onClick = {
+                                playerConnection?.playTracks(songTracks, index, "Library Songs")
+                                onNavigateToNowPlaying()
+                            },
+                            onLongClick = { menuTrack = track },
+                        )
+                    }
+                }
+            }
+
+            TvLibrarySection.PLAYLISTS -> {
+                val cards = playlists.map { it.toTvBrowseCard() }
+                if (cards.isEmpty()) {
+                    item(key = "empty-playlists") {
+                        TvEmptyState(title = "No playlists yet", message = "Create playlists or sync your YouTube Music library.")
+                    }
+                } else {
+                    gridBrowseCards(cards, columns = 5) { card ->
+                        onNavigateToDetail(card.id, card.title, card.subtitle.orEmpty(), card.artworkUrl, card.type)
+                    }
+                }
+            }
+
+            TvLibrarySection.ALBUMS -> {
+                val cards = albums.map { it.toTvBrowseCard() }
+                if (cards.isEmpty()) {
+                    item(key = "empty-albums") {
+                        TvEmptyState(title = "No albums saved", message = "Save albums to see them in your TV library.")
+                    }
+                } else {
+                    gridBrowseCards(cards, columns = 5) { card ->
+                        onNavigateToDetail(card.id, card.title, card.subtitle.orEmpty(), card.artworkUrl, card.type)
+                    }
+                }
+            }
+
+            TvLibrarySection.ARTISTS -> {
+                val cards = artists.map { it.toTvBrowseCard() }
+                if (cards.isEmpty()) {
+                    item(key = "empty-artists") {
+                        TvEmptyState(title = "No subscribed artists", message = "Subscribe to artists to access them quickly on TV.")
+                    }
+                } else {
+                    gridBrowseCards(cards, columns = 5, circle = true) { card ->
+                        onNavigateToDetail(card.id, card.title, card.subtitle.orEmpty(), card.artworkUrl, card.type)
+                    }
+                }
+            }
+
+            TvLibrarySection.LOCAL -> {
+                val hasPerm = ContextCompat.checkSelfPermission(context, readPerm) == PackageManager.PERMISSION_GRANTED
+                if (!hasPerm && localTracks.isEmpty() && usbDrives.isEmpty()) {
+                    item(key = "perm-local") {
+                        TvEmptyState(
+                            title = "Storage permission required",
+                            message = "Grant audio permission so JusPlayer can play local files and USB drives.",
+                            action = {
+                                TvButton(
+                                    text = "Grant Permission",
+                                    isPrimary = true,
+                                    onClick = { permLauncher.launch(readPerm) },
+                                )
+                            },
+                        )
+                    }
+                } else if (localTracks.isEmpty() && usbDrives.isEmpty()) {
+                    item(key = "empty-local") {
+                        TvEmptyState(
+                            title = "No local audio found",
+                            message = "Connect a USB drive or select folders in Android Settings -> Content.",
+                        )
+                    }
+                } else {
+                    if (localTracks.isNotEmpty()) {
+                        item(key = "local-header") {
+                            TvShelfTitle(title = "Device Audio", subtitle = "${localTracks.size} tracks")
+                        }
+                        itemsIndexed(localTracks, key = { idx, t -> "local:$idx:${t.id}" }) { index, track ->
+                            TvSongRow(
+                                song = track,
+                                showArtwork = true,
+                                isCurrent = currentMedia?.id == track.id,
+                                isPlaying = isPlaying && currentMedia?.id == track.id,
+                                modifier = Modifier.padding(horizontal = TvDimensions.SafeMarginHorizontal),
+                                onClick = {
+                                    playerConnection?.playTracks(localTracks, index, "Device Audio")
+                                    onNavigateToNowPlaying()
+                                },
+                                onLongClick = { menuTrack = track },
+                            )
+                        }
+                    }
+                    usbDrives.forEach { drive ->
+                        item(key = "usb-${drive.path}") {
+                            TvShelfTitle(title = drive.name, subtitle = "${drive.songs.size} tracks")
+                        }
+                        itemsIndexed(drive.songs, key = { idx, t -> "usb:${drive.path}:$idx:${t.id}" }) { index, track ->
+                            TvSongRow(
+                                song = track,
+                                showArtwork = false,
+                                number = index + 1,
+                                isCurrent = currentMedia?.id == track.id,
+                                isPlaying = isPlaying && currentMedia?.id == track.id,
+                                modifier = Modifier.padding(horizontal = TvDimensions.SafeMarginHorizontal),
+                                onClick = {
+                                    playerConnection?.playTracks(drive.songs, index, drive.name)
+                                    onNavigateToNowPlaying()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-@Composable
-private fun TvLibraryGrid(
-    shelf: HomeShelf,
-    onPlaySong: (Song) -> Unit,
-    onNavigateToDetail: (browseId: String, title: String, subtitle: String, thumbnailUrl: String?, type: BrowseType) -> Unit,
+private fun androidx.compose.foundation.lazy.LazyListScope.gridBrowseCards(
+    cards: List<TvBrowseCard>,
+    columns: Int,
+    circle: Boolean = false,
+    onClick: (TvBrowseCard) -> Unit,
 ) {
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(120.dp),
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 22.dp, end = TvDimensions.SafeMarginHorizontal, top = 11.dp, bottom = 38.dp),
-        horizontalArrangement = Arrangement.spacedBy(TvDimensions.CardSpacing),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        items(shelf.items, key = { it.browseId ?: it.videoId ?: it.title }) { item ->
-            val artist = item.browseId?.startsWith("UC") == true
-            TvLockup(
-                title = item.title,
-                subtitle = if (artist) null else item.subtitle,
-                artworkUrl = item.thumbnailUrl,
-                circle = artist,
-                width = 120.dp,
-                onClick = { openShelfItem(item, onPlaySong, onNavigateToDetail) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TvPaneLoading() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        TvActivityIndicator()
-    }
-}
-
-/** The library failed to load; Recently Played still works, so this sits at the bottom instead of replacing it. */
-@Composable
-private fun TvLibraryBanner(message: String, onRetry: () -> Unit) {
-    Box(modifier = Modifier.fillMaxSize().padding(bottom = 22.dp), contentAlignment = Alignment.BottomCenter) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.dp)) {
-            androidx.compose.material3.Text(
-                text = message,
-                style = moe.rukamori.archivetune.ui.tv.theme.TvType.Caption,
-                color = TvGlass.TextSecondary,
-                maxLines = 1,
-            )
-            TvButton(text = "Reload Library", onClick = onRetry)
+    val rows = cards.chunked(columns)
+    items(rows, key = { row -> row.joinToString(",") { it.id } }) { rowCards ->
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = TvDimensions.SafeMarginHorizontal),
+            horizontalArrangement = Arrangement.spacedBy(TvDimensions.CardSpacing),
+        ) {
+            for (c in 0 until columns) {
+                val card = rowCards.getOrNull(c)
+                if (card != null) {
+                    TvLockup(
+                        title = card.title,
+                        subtitle = card.subtitle,
+                        artworkUrl = card.artworkUrl,
+                        circle = circle || card.type == TvBrowseType.ARTIST,
+                        onClick = { onClick(card) },
+                        modifier = Modifier.weight(1f),
+                    )
+                } else {
+                    Box(modifier = Modifier.weight(1f))
+                }
+            }
         }
     }
 }

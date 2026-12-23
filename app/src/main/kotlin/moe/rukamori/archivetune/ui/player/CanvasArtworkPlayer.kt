@@ -323,24 +323,6 @@ internal fun CanvasArtworkPlayer(
     )
 }
 
-@Composable
-internal fun CanvasArtworkPlayer(
-    canvas: moe.rukamori.archivetune.data.canvas.CanvasArtwork,
-    isPlaying: Boolean,
-    modifier: Modifier = Modifier,
-    resizeMode: Int = AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
-    songId: String? = null,
-) {
-    CanvasArtworkPlayer(
-        primaryUrl = canvas.url,
-        fallbackUrl = null,
-        isPlaying = isPlaying,
-        modifier = modifier,
-        resizeMode = resizeMode,
-        songId = songId,
-    )
-}
-
 private fun Int.toContentScale(): ContentScale =
     when (this) {
         AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> ContentScale.Crop
