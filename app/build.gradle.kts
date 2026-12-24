@@ -475,7 +475,7 @@ dependencies {
     implementation(libs.accompanist.lyrics.ui)
     implementation(libs.accompanist.lyrics.core)
 
-    implementation("org.json:json:20240303")
+    implementation("org.json:json:20260719")
     // ponytail: explicit pinned blob — was fileTree("libs") pulling any dropped jar/aar into release
     implementation(files("libs/glyph-matrix-sdk-2_0.aar"))
     implementation("com.github.wendykierp:JTransforms:3.1")
