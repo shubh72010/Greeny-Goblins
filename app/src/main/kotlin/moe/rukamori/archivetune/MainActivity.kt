@@ -244,6 +244,7 @@ import moe.rukamori.archivetune.playback.queues.Queue
 import moe.rukamori.archivetune.playback.queues.YouTubeAlbumRadio
 import moe.rukamori.archivetune.playback.queues.YouTubeQueue
 import moe.rukamori.archivetune.ui.component.BottomSheetMenu
+import moe.rukamori.archivetune.ui.component.ChristmasSnowOverlay
 import moe.rukamori.archivetune.ui.component.BottomSheetPage
 import moe.rukamori.archivetune.ui.component.COLLAPSED_ANCHOR
 import moe.rukamori.archivetune.ui.component.DISMISSED_ANCHOR
@@ -2443,6 +2444,8 @@ class MainActivity : ComponentActivity() {
                             openSearch()
                         }
                     }
+
+                    ChristmasSnowOverlay(enabled = !disableAnimations)
                 }
             } // BoxWithConstraints
             } // CompositionLocalProvider
