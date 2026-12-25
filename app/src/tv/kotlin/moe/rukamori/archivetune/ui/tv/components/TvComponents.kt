@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.components
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import android.graphics.Bitmap
 import androidx.compose.animation.animateColorAsState
@@ -40,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
@@ -59,7 +57,7 @@ import coil3.request.ImageRequest
 import coil3.request.SuccessResult
 import coil3.request.allowHardware
 import coil3.toBitmap
-import moe.rukamori.archivetune.data.model.artworkAt
+import moe.rukamori.archivetune.ui.tv.data.artworkAt
 import moe.rukamori.archivetune.ui.tv.theme.TvGlass
 import moe.rukamori.archivetune.ui.tv.theme.TvType
 import kotlinx.coroutines.Dispatchers
@@ -476,5 +474,31 @@ fun TvDialogList(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(5.dp),
         content = content,
+    )
+}
+
+@Composable
+fun TvAmbientBackdrop(
+    artworkUrl: String?,
+    modifier: Modifier = Modifier,
+) {
+    val dominant by animateColorAsState(
+        targetValue = rememberDominantCardColor(artworkUrl, defaultColor = Color(0xFF141418)),
+        animationSpec = tween(700),
+        label = "tvAmbientGlow",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(TvGlass.Canvas)
+            .drawBehind {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(dominant.copy(alpha = 0.52f), Color.Transparent),
+                        center = androidx.compose.ui.geometry.Offset(size.width * 0.5f, size.height * 0.25f),
+                        radius = maxOf(size.width, size.height) * 0.85f,
+                    ),
+                )
+            },
     )
 }

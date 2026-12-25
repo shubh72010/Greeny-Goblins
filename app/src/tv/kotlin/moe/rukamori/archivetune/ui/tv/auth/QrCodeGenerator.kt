@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.auth
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 /**
  * Pure Kotlin QR Code Generator implementing ISO/IEC 18004.

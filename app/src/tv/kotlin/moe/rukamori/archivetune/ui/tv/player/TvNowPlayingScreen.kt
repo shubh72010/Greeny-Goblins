@@ -1,315 +1,375 @@
 package moe.rukamori.archivetune.ui.tv.player
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
+import android.app.Activity
 import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
-import androidx.media3.session.MediaController
-import moe.rukamori.archivetune.data.model.LikeState
-import moe.rukamori.archivetune.data.model.LikeStatus
-import moe.rukamori.archivetune.data.settings.AppSettings
-import moe.rukamori.archivetune.data.settings.TvSettings
-import moe.rukamori.archivetune.playback.PlayerState
-import moe.rukamori.archivetune.playback.toggleAutoplay
-import moe.rukamori.archivetune.playback.toggleShuffle
-import moe.rukamori.archivetune.ui.MainViewModel
-import moe.rukamori.archivetune.ui.tv.dialogs.TvSongActionMenuDialog
-import kotlinx.coroutines.Job
+import dagger.hilt.android.EntryPointAccessors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import moe.rukamori.archivetune.LocalDatabase
+import moe.rukamori.archivetune.LocalPlayerConnection
+import moe.rukamori.archivetune.constants.AutoLoadMoreKey
+import moe.rukamori.archivetune.constants.JusPlayerCanvasKey
+import moe.rukamori.archivetune.db.entities.LyricsEntity.Companion.LYRICS_NOT_FOUND
+import moe.rukamori.archivetune.di.LyricsHelperEntryPoint
+import moe.rukamori.archivetune.extensions.metadata
+import moe.rukamori.archivetune.extensions.togglePlayPause
+import moe.rukamori.archivetune.extensions.toggleRepeatMode
+import moe.rukamori.archivetune.lyrics.LyricsEntry
+import moe.rukamori.archivetune.lyrics.LyricsUtils
+import moe.rukamori.archivetune.ui.tv.components.TvAmbientBackdrop
+import moe.rukamori.archivetune.ui.tv.components.TvDialog
+import moe.rukamori.archivetune.ui.tv.components.TvListRow
+import moe.rukamori.archivetune.ui.tv.components.tvInitialFocus
+import moe.rukamori.archivetune.ui.tv.data.TvBrowseType
+import moe.rukamori.archivetune.ui.tv.data.toTvTrack
+import moe.rukamori.archivetune.ui.tv.dialogs.TvQueueDialog
+import moe.rukamori.archivetune.ui.tv.dialogs.TvSleepTimerDialog
+import moe.rukamori.archivetune.ui.tv.dialogs.TvSongMenu
+import moe.rukamori.archivetune.ui.tv.theme.TvGlass
+import moe.rukamori.archivetune.utils.rememberPreference
 
-/** How long the transport stays up after the last key press. */
-private const val ControlsTimeoutMs = 5_000L
-
-/** One D-pad press on the scrubber. */
-private const val ScrubStepMs = 10_000L
-
-/** How long the scrubber waits for more presses before it actually seeks. */
-private const val ScrubCommitDelayMs = 650L
-
-private enum class PlayerSheet { Menu }
-
-/**
- * Now Playing, as Apple Music has it on Apple TV.
- *
- * The screen is the song: the artwork-coloured backdrop, the cover and — when
- * there are lyrics — the lyrics beside it. The transport (title, buttons and
- * scrubber) rises on any press and steps away after a few idle seconds. Down
- * from the scrubber opens Up Next. Back closes Up Next, then the transport,
- * then the player.
- *
- * The playhead is read only inside [TvScrubber]'s draw pass and its once-a-second
- * time labels, so playback ticks recompose nothing else on this screen.
- */
 @Composable
 fun TvNowPlayingScreen(
-    viewModel: MainViewModel,
-    mediaController: MediaController?,
-    playerState: PlayerState,
     onBack: () -> Unit,
+    onNavigateToDetail: (browseId: String, title: String, subtitle: String, artworkUrl: String?, type: TvBrowseType) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val song = playerState.song
-    if (song == null) {
-        BackHandler(onBack = onBack)
-        TvNothingPlaying(onBrowse = onBack, modifier = modifier)
+    val context = LocalContext.current
+    val playerConnection = LocalPlayerConnection.current
+    val database = LocalDatabase.current
+    val scope = rememberCoroutineScope()
+
+    val currentMedia by (playerConnection?.mediaMetadata ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) })
+        .collectAsState()
+    val currentSong by (playerConnection?.currentSong ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) })
+        .collectAsState(initial = null)
+    val dbLyrics by (playerConnection?.currentLyrics ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) })
+        .collectAsState(initial = null)
+    val currentFormat by (playerConnection?.currentFormat ?: remember { kotlinx.coroutines.flow.MutableStateFlow(null) })
+        .collectAsState(initial = null)
+    val isPlaying by (playerConnection?.isPlaying ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) })
+        .collectAsState()
+    val playbackState by (playerConnection?.playbackState ?: remember { kotlinx.coroutines.flow.MutableStateFlow(Player.STATE_IDLE) })
+        .collectAsState()
+    val shuffle by (playerConnection?.shuffleModeEnabled ?: remember { kotlinx.coroutines.flow.MutableStateFlow(false) })
+        .collectAsState()
+    val repeatMode by (playerConnection?.repeatMode ?: remember { kotlinx.coroutines.flow.MutableStateFlow(Player.REPEAT_MODE_OFF) })
+        .collectAsState()
+    val queueWindows by (playerConnection?.queueWindows ?: remember { kotlinx.coroutines.flow.MutableStateFlow(emptyList()) })
+        .collectAsState()
+    val currentWindowIndex by (playerConnection?.currentWindowIndex ?: remember { kotlinx.coroutines.flow.MutableStateFlow(-1) })
+        .collectAsState()
+
+    var autoplay by rememberPreference(AutoLoadMoreKey, true)
+    val canvasEnabled by rememberPreference(JusPlayerCanvasKey, true)
+
+    val lyricsHelper = remember(context) {
+        EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            LyricsHelperEntryPoint::class.java,
+        ).lyricsHelper()
+    }
+
+    var fetchedLyrics by remember(currentMedia?.id) { mutableStateOf<String?>(null) }
+    var lyricsLoading by remember(currentMedia?.id) { mutableStateOf(false) }
+
+    LaunchedEffect(currentMedia?.id, dbLyrics?.lyrics) {
+        val meta = currentMedia ?: return@LaunchedEffect
+        val existing = dbLyrics?.lyrics
+        if (!existing.isNullOrBlank()) {
+            fetchedLyrics = existing
+            lyricsLoading = false
+            return@LaunchedEffect
+        }
+        lyricsLoading = true
+        val fetched = runCatching { lyricsHelper.getLyrics(meta) }.getOrNull()
+        fetchedLyrics = fetched
+        lyricsLoading = false
+    }
+
+    val parsedLyrics = remember(fetchedLyrics) {
+        val raw = fetchedLyrics
+        if (raw.isNullOrBlank() || raw == LYRICS_NOT_FOUND) emptyList()
+        else LyricsUtils.parseLyrics(raw)
+    }
+
+    val track = remember(currentMedia, currentSong) {
+        currentMedia?.toTvTrack() ?: currentSong?.toTvTrack()
+    }
+
+    var positionState by remember { mutableStateOf(TvPlaybackPosition()) }
+    LaunchedEffect(playerConnection, isPlaying, playbackState) {
+        val player = playerConnection?.player ?: return@LaunchedEffect
+        while (true) {
+            positionState = TvPlaybackPosition(
+                positionMs = player.currentPosition.coerceAtLeast(0L),
+                durationMs = player.duration.takeIf { it > 0L } ?: ((track?.durationSec ?: 0) * 1000L),
+                advancing = isPlaying && playbackState == Player.STATE_READY,
+                sampledAtNanos = System.nanoTime(),
+            )
+            delay(if (isPlaying) 250L else 600L)
+        }
+    }
+
+    val activity = context as? Activity
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    if (track == null) {
+        Box(modifier = modifier.fillMaxSize().background(TvGlass.Canvas)) {
+            TvNothingPlaying(onBrowse = onBack)
+        }
         return
     }
 
-    val scope = rememberCoroutineScope()
-    val isPlaying = playerState.isPlaying
-
-    // Keep the TV awake (no screensaver) while a song plays on this screen.
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.DisposableEffect(isPlaying) {
-        view.keepScreenOn = isPlaying
-        onDispose { view.keepScreenOn = false }
-    }
-    val position = playerState.position
-    val durationMs = playerState.durationMs
-
-    val lyrics by viewModel.lyrics.collectAsState()
-    val lyricsChecked by viewModel.lyricsChecked.collectAsState()
-    val likeOverrides by LikeState.overrides.collectAsState()
-    val isLiked = likeOverrides[song.videoId] == LikeStatus.LIKE
-    val shuffle by moe.rukamori.archivetune.playback.QueueShuffle.enabled.collectAsState()
-    val autoplay by AppSettings.autoplay.collectAsState()
-    val playerStyle by TvSettings.tvPlayerStyle.collectAsState()
-
-    LaunchedEffect(song.videoId, durationMs) {
-        viewModel.loadLyrics(
-            videoId = song.videoId,
-            title = song.title,
-            artist = song.artist,
-            durationMs = durationMs.coerceAtLeast(0L),
-            album = song.albumName,
-        )
-    }
-
-    var lyricsHidden by rememberSaveable { mutableStateOf(false) }
-    val hasLyrics = !lyrics.isNullOrEmpty()
-    val showLyrics = hasLyrics && !lyricsHidden
-
+    var lyricsOn by remember { mutableStateOf(false) }
     var controlsVisible by remember { mutableStateOf(true) }
     var upNextOpen by remember { mutableStateOf(false) }
-    var sheet by remember { mutableStateOf<PlayerSheet?>(null) }
-    var lastInput by remember { mutableLongStateOf(0L) }
+    var showQueueDialog by remember { mutableStateOf(false) }
+    var showSleepTimer by remember { mutableStateOf(false) }
+    var showMoreDialog by remember { mutableStateOf(false) }
+    var showSongActions by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var scrubTarget by remember { mutableStateOf<Long?>(null) }
+    var scrubCommitTick by remember { mutableIntStateOf(0) }
     var flash by remember { mutableStateOf<TvFlash?>(null) }
     var flashTick by remember { mutableIntStateOf(0) }
-    // A scrub in progress: where the playhead will go once the presses stop.
-    var scrubTarget by remember { mutableStateOf<Long?>(null) }
-    var scrubJob by remember { mutableStateOf<Job?>(null) }
 
-    val stageFocus = remember { FocusRequester() }
     val scrubberFocus = remember { FocusRequester() }
-    val upNextFocus = remember { FocusRequester() }
+    val firstUpNextFocus = remember { FocusRequester() }
+    val stageFocus = remember { FocusRequester() }
 
-    val togglePlay: () -> Unit = {
-        mediaController?.let { if (it.isPlaying) it.pause() else it.play() }
+    LaunchedEffect(controlsVisible, isPlaying, interactionTick, upNextOpen, showMoreDialog) {
+        if (controlsVisible && isPlaying && !upNextOpen && !showMoreDialog && !showQueueDialog && !showSleepTimer) {
+            delay(6500L)
+            controlsVisible = false
+        }
     }
-    val showFlash: (TvFlash) -> Unit = {
-        flash = it
-        flashTick++
-    }
-    val skipNext: () -> Unit = {
-        mediaController?.seekToNextMediaItem()
-        if (!controlsVisible) showFlash(TvFlash.Next)
-    }
-    val skipPrevious: () -> Unit = {
-        mediaController?.seekToPrevious()
-        if (!controlsVisible) showFlash(TvFlash.Previous)
-    }
-    val commitScrub: () -> Unit = {
-        scrubJob?.cancel()
-        scrubTarget?.let { mediaController?.seekTo(it) }
+
+    LaunchedEffect(scrubCommitTick) {
+        val target = scrubTarget ?: return@LaunchedEffect
+        delay(420L)
+        playerConnection?.player?.seekTo(target)
         scrubTarget = null
     }
-    val scrubBy: (Long) -> Unit = { delta ->
-        val from = scrubTarget ?: position.positionMs
-        scrubTarget = (from + delta).coerceIn(0L, durationMs.coerceAtLeast(0L))
-        scrubJob?.cancel()
-        scrubJob = scope.launch {
-            delay(ScrubCommitDelayMs)
-            commitScrub()
-        }
-    }
-    val revealControls: () -> Unit = { controlsVisible = true }
-    val hideControls: () -> Unit = {
-        upNextOpen = false
-        controlsVisible = false
-    }
 
-    // The transport steps away after a few idle seconds — never while Up Next
-    // or a sheet is open, a scrub is pending, or the music is paused.
-    LaunchedEffect(controlsVisible, lastInput, upNextOpen, sheet, isPlaying, scrubTarget) {
-        if (controlsVisible && !upNextOpen && sheet == null && isPlaying && scrubTarget == null) {
-            delay(ControlsTimeoutMs)
-            hideControls()
-        }
-    }
-    // Focus follows what's on screen: the scrubber when the transport rises,
-    // the stage (which takes the remote's presses) when it goes.
-    LaunchedEffect(controlsVisible) {
-        delay(60)
-        runCatching { if (controlsVisible) scrubberFocus.requestFocus() else stageFocus.requestFocus() }
-    }
-    LaunchedEffect(upNextOpen) {
-        if (upNextOpen) {
-            delay(60)
-            runCatching { upNextFocus.requestFocus() }
-        } else if (controlsVisible) {
-            runCatching { scrubberFocus.requestFocus() }
-        }
-    }
-
-    BackHandler(enabled = sheet == null) {
+    BackHandler {
         when {
+            showMoreDialog -> showMoreDialog = false
+            showQueueDialog -> showQueueDialog = false
+            showSleepTimer -> showSleepTimer = false
             upNextOpen -> upNextOpen = false
-            controlsVisible -> hideControls()
+            !controlsVisible -> controlsVisible = true
             else -> onBack()
+        }
+    }
+
+    val upcoming = remember(queueWindows, currentWindowIndex) {
+        if (currentWindowIndex < 0) emptyList()
+        else queueWindows.drop(currentWindowIndex + 1).mapNotNull { w ->
+            val meta = w.mediaItem.metadata ?: return@mapNotNull null
+            w.firstPeriodIndex to meta.toTvTrack()
         }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .background(TvGlass.Canvas)
+            .focusRequester(stageFocus)
+            .focusable()
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                lastInput = System.nanoTime()
+                interactionTick++
                 when (event.nativeKeyEvent.keyCode) {
-                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
-                        togglePlay()
-                        if (!controlsVisible) showFlash(if (isPlaying) TvFlash.Pause else TvFlash.Play)
+                    KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                        val wasPlaying = isPlaying
+                        playerConnection?.player?.togglePlayPause()
+                        flash = if (wasPlaying) TvFlash.Pause else TvFlash.Play
+                        flashTick++
                         true
                     }
-                    KeyEvent.KEYCODE_MEDIA_PLAY -> { mediaController?.play(); true }
-                    KeyEvent.KEYCODE_MEDIA_PAUSE -> { mediaController?.pause(); true }
-                    KeyEvent.KEYCODE_MEDIA_NEXT -> { skipNext(); true }
-                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { skipPrevious(); true }
-                    KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { revealControls(); scrubBy(ScrubStepMs); true }
-                    KeyEvent.KEYCODE_MEDIA_REWIND -> { revealControls(); scrubBy(-ScrubStepMs); true }
+                    KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                        playerConnection?.seekToNext()
+                        flash = TvFlash.Next
+                        flashTick++
+                        true
+                    }
+                    KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                        playerConnection?.seekToPrevious()
+                        flash = TvFlash.Previous
+                        flashTick++
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (!controlsVisible) {
+                            controlsVisible = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        if (!controlsVisible) {
+                            controlsVisible = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
                     else -> false
                 }
             },
     ) {
-        TvPlayerBackground(artworkUrl = song.thumbnailUrl, style = playerStyle)
+        TvAmbientBackdrop(artworkUrl = track.artworkUrl)
 
-        // The stage: takes the remote while the transport is down. Select or a
-        // vertical press brings the transport up; left and right change track.
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .focusRequester(stageFocus)
-                .onKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || controlsVisible) return@onKeyEvent false
-                    when (event.nativeKeyEvent.keyCode) {
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER,
-                        KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { revealControls(); true }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> { skipPrevious(); true }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> { skipNext(); true }
-                        else -> false
-                    }
-                }
-                .focusable(),
-        )
-
-        val dim by animateFloatAsState(if (upNextOpen) 0.12f else 1f, tween(280), label = "stageDim")
-        TvNowPlayingStage(
-            song = song,
-            isPlaying = isPlaying,
-            position = position,
-            lyrics = lyrics.orEmpty(),
-            showLyrics = showLyrics,
-            lyricsLoading = !lyricsChecked && lyrics == null && !lyricsHidden,
+        TvPlayerStage(
+            track = track,
+            position = positionState,
+            lyrics = parsedLyrics,
+            lyricsLoading = lyricsLoading,
+            showLyrics = lyricsOn,
             controlsVisible = controlsVisible,
-            onSeek = { mediaController?.seekTo(it) },
-            modifier = Modifier.graphicsLayer { alpha = dim },
+            isPlaying = isPlaying,
+            canvasEnabled = canvasEnabled,
+            onSeek = { ms ->
+                playerConnection?.player?.seekTo(ms)
+                interactionTick++
+            },
         )
 
         AnimatedVisibility(
             visible = controlsVisible,
-            enter = fadeIn(tween(240)) + slideInVertically(tween(320)) { it / 6 },
-            exit = fadeOut(tween(320)) + slideOutVertically(tween(320)) { it / 6 },
+            enter = fadeIn(tween(240)),
+            exit = fadeOut(tween(360)),
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
+            LaunchedEffect(Unit) {
+                runCatching { scrubberFocus.requestFocus() }
+            }
             TvTransport(
-                song = song,
+                track = track,
+                format = currentFormat,
                 isPlaying = isPlaying,
-                isLoading = playerState.isLoading,
-                position = position,
-                durationMs = durationMs,
+                isLoading = playbackState == Player.STATE_BUFFERING,
+                position = positionState,
+                durationMs = positionState.durationMs,
                 scrubTarget = scrubTarget,
-                isLiked = isLiked,
-                lyricsAvailable = hasLyrics,
-                lyricsOn = showLyrics,
+                isLiked = currentSong?.song?.liked == true,
+                lyricsAvailable = parsedLyrics.isNotEmpty() || lyricsLoading,
+                lyricsOn = lyricsOn,
                 upNextOpen = upNextOpen,
                 scrubberFocus = scrubberFocus,
-                onScrub = scrubBy,
-                onSelectOnScrubber = {
-                    if (scrubTarget != null) commitScrub() else togglePlay()
+                onScrub = { delta ->
+                    interactionTick++
+                    val base = scrubTarget ?: positionState.positionMs
+                    val max = positionState.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+                    scrubTarget = (base + delta).coerceIn(0L, max)
+                    scrubCommitTick++
                 },
-                onOpenUpNext = { upNextOpen = true },
-                onToggleLike = { viewModel.toggleLike(song.videoId) },
-                onToggleLyrics = { lyricsHidden = !lyricsHidden },
-                onToggleUpNext = { upNextOpen = !upNextOpen },
-                onMore = { sheet = PlayerSheet.Menu },
+                onSelectOnScrubber = {
+                    val wasPlaying = isPlaying
+                    playerConnection?.player?.togglePlayPause()
+                    flash = if (wasPlaying) TvFlash.Pause else TvFlash.Play
+                    flashTick++
+                    interactionTick++
+                },
+                onOpenUpNext = {
+                    upNextOpen = true
+                    scope.launch {
+                        delay(80)
+                        runCatching { firstUpNextFocus.requestFocus() }
+                    }
+                },
+                onToggleLike = {
+                    playerConnection?.toggleLike()
+                    interactionTick++
+                },
+                onToggleLyrics = {
+                    lyricsOn = !lyricsOn
+                    interactionTick++
+                },
+                onToggleUpNext = {
+                    upNextOpen = !upNextOpen
+                    interactionTick++
+                },
+                onMore = {
+                    showMoreDialog = true
+                    interactionTick++
+                },
                 upNext = {
                     TvUpNext(
-                        queue = playerState.queue,
-                        currentIndex = playerState.queueIndex,
+                        upcoming = upcoming,
                         shuffle = shuffle,
-                        repeatMode = playerState.repeatMode,
+                        repeatMode = repeatMode,
                         autoplay = autoplay,
-                        firstCardFocus = upNextFocus,
-                        onJump = { index ->
-                            mediaController?.seekToDefaultPosition(index)
-                            mediaController?.play()
-                        },
-                        onToggleShuffle = { mediaController?.toggleShuffle() },
-                        onCycleRepeat = {
-                            mediaController?.let {
-                                val next = when (it.repeatMode) {
-                                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                                    else -> Player.REPEAT_MODE_OFF
+                        firstCardFocus = firstUpNextFocus,
+                        onJump = { mediaIndex ->
+                            val handled = playerConnection?.seekToIndexWithCrossfade(mediaIndex, 0L) == true
+                            if (!handled) {
+                                playerConnection?.player?.apply {
+                                    seekToDefaultPosition(mediaIndex)
+                                    prepare()
+                                    playWhenReady = true
                                 }
-                                AppSettings.setRepeatMode(next)
-                                it.repeatMode = next
                             }
+                            interactionTick++
                         },
-                        onToggleAutoplay = { mediaController?.toggleAutoplay() },
+                        onToggleShuffle = {
+                            playerConnection?.player?.shuffleModeEnabled = !shuffle
+                            interactionTick++
+                        },
+                        onCycleRepeat = {
+                            playerConnection?.player?.toggleRepeatMode()
+                            interactionTick++
+                        },
+                        onToggleAutoplay = {
+                            autoplay = !autoplay
+                            interactionTick++
+                        },
                     )
                 },
             )
@@ -322,15 +382,63 @@ fun TvNowPlayingScreen(
         )
     }
 
-    when (sheet) {
-        PlayerSheet.Menu -> TvSongActionMenuDialog(
-            song = song,
-            isLiked = isLiked,
-            viewModel = viewModel,
-            mediaController = mediaController,
-            onToggleLike = { viewModel.toggleLike(song.videoId) },
-            onDismiss = { sheet = null },
+    if (showMoreDialog) {
+        TvDialog(
+            title = track.title,
+            message = track.artist,
+            onDismissRequest = { showMoreDialog = false },
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvListRow(
+                    title = "Full Queue",
+                    leadingIcon = Icons.Rounded.QueueMusic,
+                    modifier = Modifier.tvInitialFocus(),
+                    onClick = {
+                        showMoreDialog = false
+                        showQueueDialog = true
+                    },
+                )
+                TvListRow(
+                    title = "Sleep Timer",
+                    leadingIcon = Icons.Rounded.Timer,
+                    onClick = {
+                        showMoreDialog = false
+                        showSleepTimer = true
+                    },
+                )
+                TvListRow(
+                    title = "Song Options & Info",
+                    leadingIcon = Icons.Rounded.PlaylistAdd,
+                    onClick = {
+                        showMoreDialog = false
+                        showSongActions = true
+                    },
+                )
+            }
+        }
+    }
+
+    if (showQueueDialog) {
+        TvQueueDialog(
+            playerConnection = playerConnection,
+            onDismiss = { showQueueDialog = false },
         )
-        null -> Unit
+    }
+
+    if (showSleepTimer) {
+        TvSleepTimerDialog(
+            playerConnection = playerConnection,
+            onDismiss = { showSleepTimer = false },
+        )
+    }
+
+    if (showSongActions) {
+        TvSongMenu(
+            track = track,
+            playerConnection = playerConnection,
+            database = database,
+            onNavigateToDetail = onNavigateToDetail,
+            onDismiss = { showSongActions = false },
+        )
     }
 }

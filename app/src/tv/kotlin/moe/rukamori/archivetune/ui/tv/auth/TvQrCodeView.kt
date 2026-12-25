@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.auth
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background

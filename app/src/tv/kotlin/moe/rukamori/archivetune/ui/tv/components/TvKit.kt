@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.components
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.AnimationSpec
@@ -56,12 +53,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.tv.foundation.ExperimentalTvFoundationApi
-import androidx.tv.foundation.PivotOffsets
-import androidx.tv.foundation.lazy.list.TvLazyRow
-import androidx.tv.foundation.lazy.list.TvLazyListState
-import androidx.tv.foundation.lazy.list.rememberTvLazyListState
-import androidx.tv.foundation.lazy.list.itemsIndexed
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import moe.rukamori.archivetune.ui.tv.theme.AppleSpringPreset
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -91,11 +85,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
 import coil3.compose.AsyncImage
-import moe.rukamori.archivetune.data.model.MoodGenre
-import moe.rukamori.archivetune.data.model.Song
-import moe.rukamori.archivetune.data.model.artworkAt
-import moe.rukamori.archivetune.ui.screens.MOOD_CARD_ASPECT
-import moe.rukamori.archivetune.ui.screens.MoodGenreSleeve
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.shape.CircleShape
+import moe.rukamori.archivetune.innertube.pages.MoodAndGenres
+import moe.rukamori.archivetune.ui.tv.data.TvTrack
+import moe.rukamori.archivetune.ui.tv.data.artworkAt
 import moe.rukamori.archivetune.ui.tv.theme.TvDimensions
 import moe.rukamori.archivetune.ui.tv.theme.TvGlass
 import moe.rukamori.archivetune.ui.tv.theme.TvType
@@ -280,7 +275,6 @@ private class TvFeedScrollSpec(private val anchor: Float) : BringIntoViewSpec {
  * As the user navigates across cards with the D-pad, the focused card is continuously and
  * smoothly pivoted into the view anchor using native TV scrolling physics.
  */
-@OptIn(ExperimentalTvFoundationApi::class)
 @Composable
 fun <T> TvRow(
     items: List<T>,
@@ -294,12 +288,11 @@ fun <T> TvRow(
     contentType: (T) -> Any? = { null },
     itemContent: @Composable (index: Int, item: T) -> Unit,
 ) {
-    val state = rememberTvLazyListState()
-    TvLazyRow(
+    val state = rememberLazyListState()
+    LazyRow(
         state = state,
         contentPadding = PaddingValues(start = leading, end = trailing, top = top, bottom = bottom),
         horizontalArrangement = Arrangement.spacedBy(spacing),
-        pivotOffsets = PivotOffsets(parentFraction = 0.08f, childFraction = 0.0f),
         modifier = modifier
             .fillMaxWidth()
             .focusGroup(),
@@ -896,7 +889,7 @@ fun TvTextField(
  */
 @Composable
 fun TvSongRow(
-    song: Song,
+    song: TvTrack,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     number: Int? = null,
@@ -923,7 +916,7 @@ fun TvSongRow(
     ) {
         if (showArtwork) {
             TvArtwork(
-                url = song.thumbnailUrl,
+                url = song.artworkUrl,
                 px = 160,
                 shape = RoundedCornerShape(5.dp),
                 modifier = Modifier.size(34.dp),
@@ -965,25 +958,39 @@ fun TvSongRow(
     }
 }
 
-
-/**
- * A mood or genre card — the phone's own sleeve ([MoodGenreSleeve]: colour stripe,
- * duotone cover, title), lifted on focus.
- */
 @Composable
 fun TvMoodCard(
-    item: MoodGenre,
+    item: MoodAndGenres.Item,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    MoodGenreSleeve(
-        item = item,
-        titleStyle = TvType.Body.copy(fontSize = 14.sp),
+    val focused by interaction.collectIsFocusedAsState()
+    val stripeColor = Color(item.stripeColor)
+    Box(
         modifier = modifier
-            .aspectRatio(MOOD_CARD_ASPECT)
+            .aspectRatio(1.45f)
             .tvLift(interaction, RoundedCornerShape(13.dp), focusedScale = 1.07f)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (focused) TvGlass.Platter else TvGlass.Fill)
             .tvClick(interaction, onClick = onClick),
-    )
+    ) {
+        Box(
+            modifier = Modifier
+                .width(6.dp)
+                .fillMaxHeight()
+                .background(stripeColor),
+        )
+        Text(
+            text = item.title,
+            style = TvType.Body.copy(fontSize = 14.sp),
+            color = if (focused) TvGlass.OnPlatter else TvGlass.TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, end = 12.dp, bottom = 12.dp, top = 12.dp),
+        )
+    }
 }
 

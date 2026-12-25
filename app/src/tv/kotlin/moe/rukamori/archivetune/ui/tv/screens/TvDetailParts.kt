@@ -1,7 +1,4 @@
 package moe.rukamori.archivetune.ui.tv.screens
-import moe.rukamori.archivetune.data.model.*
-import moe.rukamori.archivetune.data.*
-import moe.rukamori.archivetune.data.*
 
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -11,6 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material3.Icon
@@ -25,7 +24,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import moe.rukamori.archivetune.ui.icons.BitChordIcons
 import moe.rukamori.archivetune.ui.tv.components.tvClick
 import moe.rukamori.archivetune.ui.tv.components.tvInitialFocus
 import moe.rukamori.archivetune.ui.tv.components.tvLift
@@ -58,14 +56,14 @@ internal fun TvActionRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         TvCircleAction(
-            icon = BitChordIcons.Shuffle,
+            icon = Icons.Rounded.Shuffle,
             contentDescription = "Shuffle",
             size = 43.dp,
             enabled = canPlay,
             onClick = onShuffle,
         )
         TvCircleAction(
-            icon = BitChordIcons.Play,
+            icon = Icons.Rounded.PlayArrow,
             contentDescription = "Play",
             size = 58.dp,
             iconScale = 0.5f,

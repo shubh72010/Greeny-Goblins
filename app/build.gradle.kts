@@ -330,6 +330,12 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            kotlin.directories.add("../wearos/protocol")
+        }
+    }
+
 }
 
 kotlin {
@@ -405,6 +411,9 @@ dependencies {
     implementation("androidx.media3:media3-ui-compose:${libs.versions.media3.get()}")
     add("gmsImplementation", libs.media3.cast)
     add("gmsImplementation", libs.mediarouter)
+    add("gmsImplementation", "com.google.android.gms:play-services-wearable:20.0.1")
+    add("gmsImplementation", "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.10.2")
+    add("gmsImplementation", "androidx.wear:wear-remote-interactions:1.2.0")
     implementation(libs.squigglyslider)
 
     implementation(libs.room.runtime)
